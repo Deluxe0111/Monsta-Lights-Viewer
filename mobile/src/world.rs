@@ -41,7 +41,8 @@ fn detail(distance:f32,extent:f32,worn:bool)->u8 {
 }
 pub type Instance = [[f32;4];6];
 pub type Draw = (std::ops::Range<u32>,std::ops::Range<u32>,bool);
-type Key = (bool,Uuid,usize,usize);
+// Body indices and prim cache indices can coincide in the same batch.
+type Key = (bool,bool,Uuid,usize,usize);
 
 #[derive(Default)]
 pub struct Batch {
@@ -100,7 +101,7 @@ impl Batch {
         let scale = scale.clamp(Vec3::splat(0.001),Vec3::splat(256.));
         for (i,f) in model.faces.iter().enumerate() {
             if f.indices.is_empty() || self.work+f.indices.len()>30_000_000 { continue; }
-            let key=(look.own,look.geometry.0,look.geometry.1,i);
+            let key=(look.own,look.body,look.geometry.0,look.geometry.1,i);
             if !self.groups.contains_key(&key) &&
                 (f.points.len()>budget.0 || f.indices.len()>budget.1 || self.groups.len()>=12288) { continue; }
             let mat = look.node.and_then(|n|n.materials.iter().find(|(face,_)| *face as usize==i).map(|x|x.1));
@@ -155,7 +156,7 @@ impl Batch {
         self.instances.push(Default::default());
         let mut groups:Vec<_>=self.groups.drain().collect();
         groups.sort_unstable_by_key(|(_,g)|g.0.start);
-        for ((own,_,_,_),(indices,items)) in groups {
+        for ((own,_,_,_,_),(indices,items)) in groups {
             if items.is_empty() { continue; }
             let start=self.instances.len() as u32;
             self.instances.extend(items);
@@ -358,6 +359,10 @@ mod tests {
         assert_eq!(result.avatars,1);
         assert!(result.draws.iter().any(|d|d.2));
         assert!(result.draws.iter().any(|d|!d.2 && d.1.len()==2));
+        for (_,range,_) in &result.draws {
+            let actors=range.clone().filter(|i|result.instances[*i as usize][4][3]>0.).count();
+            assert!(actors==0 || actors==range.len(),"body geometry mixed with scenery");
+        }
         assert!(result.instances.iter().any(|v|v[0][1]==85.));
         assert!(result.instances.iter().any(|v|v[0][1]==-22.));
         assert!(w.prims.iter().any(|(_,lod,_)|*lod==3));

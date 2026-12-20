@@ -72,7 +72,7 @@ pub struct Motions {
     values:HashMap<Uuid,Vec<u8>>,
     bodies:HashMap<Uuid,(Arc<Shape>,Arc<Model>)>,
     playing:HashMap<Uuid,Vec<(Uuid,i32,Instant)>>,
-    travel:HashMap<Uuid,(Vec3,Instant,Instant)>,
+    travel:HashMap<Uuid,(Vec3,Option<Instant>,Instant)>,
     pending:HashMap<u64,Uuid>,
     assets:HashMap<Uuid,Arc<Animation>>,
     failed:HashMap<Uuid,Instant>,
@@ -132,13 +132,14 @@ impl Motions {
         let (shape,body)=self.bodies.entry(id).or_insert_with(||
             (Arc::new(PARAMS.shape(bytes,&RIG)),Arc::new(model::body(bytes)))).clone();
         let now=Instant::now();
-        let (prev,last,since)=self.travel.entry(id).or_insert((p,now,now));
+        let (prev,last,since)=self.travel.entry(id).or_insert((p,None,now));
         let step=(p-*prev).truncate().length();
         if step>0.015 && step<4. {
-            if last.elapsed().as_millis()>350 {*since=now;}
-            *last=now; *prev=p;
+            if last.is_none_or(|t|t.elapsed().as_millis()>350) {*since=now;}
+            *last=Some(now); *prev=p;
         }
-        let walking=!seated && *since!=*last && last.elapsed().as_millis()<350;
+        if step>=4. {*last=None; *prev=p;}
+        let walking=!seated && last.is_some_and(|t|t.elapsed().as_millis()<350);
         let start=*since;
         let mut list=self.playing.get(&id).cloned().unwrap_or_default();
         if walking && !list.iter().any(|t|matches!(t.0,ANIM_WALK|ANIM_RUN)) {

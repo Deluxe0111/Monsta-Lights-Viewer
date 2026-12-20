@@ -113,7 +113,7 @@ static ANCHORS: LazyLock<std::collections::HashMap<u8,(Vec3,Quat,usize)>> = Lazy
 pub fn anchor(point:u8) -> Option<(Vec3,Quat)> { ANCHORS.get(&point).map(|a|(a.0,a.1)) }
 pub fn anchor_bone(point:u8)->Option<usize> { ANCHORS.get(&point).map(|a|a.2) }
 
-// A neutral solid base bridges the interval before avatar attachments arrive.
+#[cfg(test)]
 pub static BODY: LazyLock<Model> = LazyLock::new(||body(&[]));
 pub fn body(values:&[u8])->Model {
     let weights=crate::shape::PARAMS.effective_weights(values);
