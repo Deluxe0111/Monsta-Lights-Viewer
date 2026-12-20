@@ -1,4 +1,4 @@
-# Monsta Lights Android preview 0.8.1
+# Monsta Lights Android preview 0.9.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
@@ -27,12 +27,12 @@ On a recognised AYN Thor the viewer looks for the compact second display.
 Tap **Menu** or Start to return to the grid. **Close** hides the panel and
 **Menu** reopens it on the selected display. From the main panel, tap
 **Lower screen** to retry directly. Long-press **Menu** to force the main
-screen. Use **Settings → Menu screen** to restore automatic routing or
+screen. Use **Settings → Screens and interface → Menu screen** to restore automatic routing or
 choose a trusted display. Main and automatic preferences persist. Explicit
 display IDs are temporary. Check closing and reopening before and after
 login, stick input while using the panel, and unplugging a secondary screen.
 
-- **People** lists up to 100 other simulator avatars within 96 metres, nearest first.
+- **People** lists up to 100 other simulator avatars within the configured radius, nearest first.
 - **Local chat** keeps up to 80 messages in memory. Send speaks in nearby
   chat. A numeric prefix such as `/11 example` sends on that channel.
   Unsupported slash commands are rejected. No IM or group chat.
@@ -41,6 +41,35 @@ login, stick input while using the panel, and unplugging a secondary screen.
   in place. Test travel only to a familiar destination.
 - **Camera** selects first or third person. **Region** shows coordinates
   and streaming counters. **Settings** also toggles the status counters.
+
+## Settings
+
+Open **Menu → Settings** in the offline plaza or while connected. A slider
+applies when released. Preferences are local to this installation. Removing
+the APK deletes them. The preview uses High initially.
+
+| Preset | Draw | Highest LOD | Other avatars | Avatar range | Colour maps | Mesh downloads |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Battery saver | 48 m | 8 m | 6 | 32 m | 95 | 6 |
+| Balanced | 72 m | 16 m | 12 | 56 m | 159 | 10 |
+| High | 96 m | 24 m | 24 | 96 m | 255 | 14 |
+
+Presets enable PBR base colours and adjust only the limits above. Custom
+appears when those controls no longer match a preset. The map limit controls
+selection per scene. The allocated texture array stays the same size.
+Overall draw distance caps the avatar and People radii. Nearby assets
+still depend on simulator delivery, mesh availability and geometry limits.
+
+1. Switch from High to Battery saver, turn around and compare counters.
+   Restore High and check that distant geometry reappears.
+2. Under Camera, change field of view, chase distance and pivot height.
+   Check first person independently. Under Touch and gamepad, adjust each
+   sensitivity, vertical inversion, stick dead zone and swapped touch zones.
+3. Under Screens and interface, try stats, keep awake and menu routing.
+   Use Chat and people to adjust text size, scrolling, object messages
+   and the People radius. Clearing chat requires a second tap.
+4. Restart and check the saved settings. Section and global resets require
+   confirmation and preserve the menu display choice and chat history.
 
 ## Check login on the device
 
@@ -76,7 +105,7 @@ login, stick input while using the panel, and unplugging a secondary screen.
    The preview uses the simulator's animation list and bundled walks and
    runs. A missing clip can leave a neutral pose. The viewer applies worn mesh joint offsets
    and locks. Only pelvis translation is enabled for animation tracks.
-   Check **Settings → Walk and run only** if custom poses distort a body.
+   Check **Settings → Avatars and animation → Walk and run only** if custom poses distort a body.
    This local playback switch leaves the simulator animation list alone.
    Animation constraints and facial expression morphs are still pending.
    Clothing can clip. Colour maps are limited to 256 pixels with simple
@@ -84,7 +113,7 @@ login, stick input while using the panel, and unplugging a secondary screen.
    attachments and objects. Walk towards a distant chair to check that
    detail upgrades. Monitor frame pacing and memory on phones.
    Compare the same room from 10, 40 and 80 metres,
-   then turn around. The 96 metre request is a ceiling for object centres
+   then turn around. The default 96 metre request is a ceiling for object centres
    before accounting for object size. Simulator interest, geometry limits
    and texture availability can reduce actual coverage.
 6. Check that movement stops when the stick is released. Tap **Log out** and
