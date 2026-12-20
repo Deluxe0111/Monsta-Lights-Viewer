@@ -1,5 +1,7 @@
 # Aurora Viewer architecture
 
+The standalone `mobile/` Cargo workspace builds an Android NativeActivity. `src/lib.rs` owns the surface lifecycle, `controls.rs` handles simultaneous walk and look gestures, `scene.rs` expands shared `aurora-prim` geometry from a subset of the offline plaza, and `gpu.rs` draws it with `plaza.wgsl`. The preview uses its own wgpu dependency and a single opaque pass without desktop bindless requirements. It has no network or account access. See [Android test guide](ANDROID.md).
+
 Inventory Delete carries a `DeleteRequest` with its originating window and
 selection through the Marketplace guard. `app/inventory.rs` binds that intent
 to the mutation's request before sending it, including synchronous demo replies.
