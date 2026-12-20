@@ -1,31 +1,44 @@
-# Monsta Lights Android preview
+# Monsta Lights Android preview 0.2
 
-This is an offline rendering test for ARM64 Android 9+ with Vulkan 1.1.
-The app requests no network access. It opens directly into a small part of the
-desktop demo plaza. Only procedural prim geometry is shared with the viewer.
-No login, online regions, avatars, textures, HUDs or RLVa commands are available yet.
+The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
+The optional Log in button connects to the Second Life main grid. This is an
+early test client. Use an alternate account whose last location is safe to visit.
+The avatar can appear incomplete to others. There is no RLVa enforcement,
+HUD, chat, terrain, mesh decoding, inventory or outfit management in this build.
 
-## Try the preview
+## Install and check input
 
-1. Open the **Monsta Android** run for your branch in GitHub Actions. Download
-   **Monsta-Lights-arm64**, extract it, and install **Monsta-Lights.apk**.
-   Each CI build uses a fresh test key. If Android reports a signature conflict,
-   remove the previous **Monsta Lights Preview** first.
-2. Check for a purple ring above a dark circular platform with teal lamps.
-   In portrait, turn to see the outer columns.
-3. Drag from the left half to walk or strafe. Drag on the right to turn and
-   tilt. Use both together, then lift either thumb. Only the remaining gesture
-   should continue. The camera stays within the plaza boundary.
-4. Rotate the phone while walking. Movement should stop until a new touch.
-5. Press Home and return. The scene should reappear, with no stuck movement.
-   The renderer sleeps between input events when stationary.
+1. Open the **Monsta Android** run for the branch, download **Monsta-Lights-arm64**
+   and extract **Monsta-Lights.apk**. Each CI build uses a fresh test key.
+   Uninstall the older preview before installing a new CI build.
+2. In the plaza, walk with the left stick and look with the right. Try both at
+   once and release both. The camera should stop. Repeat by dragging on the
+   left and right halves of the screen. The sticks use a radial dead zone.
+3. Rotate the device or disconnect the controller. Check for stuck movement.
+   Return from Home and check that the offline plaza still appears.
 
-On failure record the phone model, Android version, orientation and the action
-that triggered it. Startup errors use the MonstaLights logcat tag.
+## Check login on the device
+
+1. Log out of other viewers for the same account. Tap **Log in** and use
+   the account name, password and a fresh authenticator code if enabled.
+   Enter them only in the app. There is no remember-password option.
+2. The viewer waits for the simulator to confirm arrival before showing
+   **Online**. Required agreements and unexpected login server changes stop
+   the attempt. Review any account notices in a desktop viewer.
+3. The live preview shows nearby root objects as boxes, with other avatars
+   shown as teal markers. Walking affects the real avatar. A sparsely
+   populated location may have little visible geometry. Do not rely on the
+   boxes to judge collisions, walls or floor height.
+4. Check that movement stops when the stick is released. Tap **Log out** and
+   verify the plaza returns. Moving the app to the background requests logout.
+   If reconnecting too quickly, wait for the previous session to close.
+
+For a failure, report the displayed status, device model, Android version and
+action taken. Never include credentials, codes or private session data.
 
 ## Build locally
 
-Use Linux x86-64, stable Rust, JDK 17 or later, zip, Android SDK platform 35,
+Use Linux x86-64, stable Rust, JDK 17 or later, CMake, Ninja, zip, Android SDK platform 35,
 Build Tools 35.0.0 and NDK r28. Set ANDROID_HOME to the SDK and
 ANDROID_NDK_HOME to the NDK directory. From the repository root run
 
