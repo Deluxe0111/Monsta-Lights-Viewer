@@ -1,11 +1,11 @@
-//! Single foreground session. Only non-sensitive UI codes and display geometry
-//! cross back to the activity. No login response, grid error text or chat is logged.
+//! Single foreground session. Menu snapshots stay in memory. No login response, grid error text or chat is logged.
 use aurora_net::{AgentControls, NetError, LoginRequest, NetClient, NetCommand, NetEvent, control};
 use glam::{Quat, Vec2, Vec3};
 use std::{collections::HashMap, sync::{LazyLock, Mutex, MutexGuard}, time::{Duration, Instant}};
 
 #[derive(Default)]
 pub struct State {
+    pub menu:crate::menu::Menu,
     pub phase: i32, // See status mapping in ViewerActivity.
     pub stop: bool,
     pub generation: u64,
@@ -31,6 +31,7 @@ pub fn state() -> MutexGuard<'static, State> {
 pub fn start(req: LoginRequest, restore:bool) {
     let mut s = state();
     if (1..=4).contains(&s.phase) { return; }
+    s.menu=Default::default();
     s.phase = 1;
     s.first = false;
     s.loaded = 0;
@@ -46,6 +47,7 @@ pub fn start(req: LoginRequest, restore:bool) {
     let worker = std::thread::Builder::new().name("grid".into()).spawn(move || {
         let end = session(req,restore);
         let mut s = state();
+        s.menu=Default::default();
         s.phase = end;
         s.scene = None;
         s.region.clear();
@@ -95,6 +97,10 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
     let mut agent = None;
     let mut local = None;
     let mut position = None;
+    let mut folders=Vec::new();
+    let mut waiting=std::collections::HashSet::new();
+    let mut fetched=Instant::now();
+    let mut teleport=Instant::now();
     let mut names: HashMap<u64,String> = HashMap::new();
     let mut outfit:Option<crate::outfit::Restore>=None;
     let mut world = crate::world::World::default();
@@ -120,6 +126,29 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 if let Some(at) = crate::world::agent_position(&world.nodes,id) { position=Some(at); }
             }
             if let Some(origin) = position {
+                let (commands,fetch)={
+                    let mut s=state();
+                    let m=&mut s.menu;
+                    if m.teleport==1 && teleport.elapsed().as_secs()>60 && m.commands.is_empty() {m.teleport=2;}
+                    if m.pending && fetched.elapsed().as_secs()>30 {
+                        m.failed=true;m.pending=false;waiting.clear();
+                    }
+                    (std::mem::take(&mut m.commands),std::mem::take(&mut m.requested))
+                };
+                for cmd in commands {
+                    if matches!(cmd,NetCommand::TeleportLandmark(_)) {teleport=Instant::now();}
+                    net.send(cmd);
+                }
+                if fetch && let Some(owner)=agent {
+                    fetched=Instant::now();
+                    waiting=folders.iter().copied().collect();
+                    let mut s=state();
+                    s.menu.begin(!waiting.is_empty());
+                    drop(s);
+                    for group in folders.chunks(8) {
+                        net.send(NetCommand::FetchInventory{folders:group.to_vec(),owner,library:false});
+                    }
+                }
                 if let (Some(id),Some(r))=(local,outfit.as_mut()) {
                     if r.started.is_none() && world.stream.base.is_some() {
                         r.started=Some(Instant::now());
@@ -145,9 +174,12 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 net.set_controls(c);
                 dirty |= world.stream.poll(&net,&mut world.images,&mut world.motions) || input.1 != last_yaw || frame.elapsed() >= Duration::from_secs(2);
                 if dirty && frame.elapsed() >= Duration::from_millis(125) {
+                    let people=crate::menu::nearby(&world,local,origin);
                     let batch = world.build(&net,origin,local,input.1);
                     last_yaw = input.1;
                     let mut s = state();
+                    s.menu.people=people;
+                    s.menu.location=format!("{:.0} / {:.0} / {:.0}",origin.x,origin.y,origin.z);
                     s.loaded = batch.loaded;
                     s.cached = batch.cached;
                     s.textures = batch.used.layers.len();
@@ -181,6 +213,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
             }
             NetEvent::LoggedIn(login) => {
                 world.images.service=login.agent_appearance_service.clone();
+                folders=crate::menu::folders(&aurora_net::inventory::parse_skeleton(&login.raw["inventory-skeleton"]));
                 if restore {
                     outfit=aurora_net::inventory::parse_skeleton(&login.raw["inventory-skeleton"])
                         .into_iter().find(|f|f.type_default==46 && !f.id.is_nil())
@@ -230,6 +263,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 position = Some(p);
                 let mut s = state();
                 if s.stop { continue; }
+                s.menu.teleport=0;
                 s.phase = 3;
                 s.region = names.get(&handle).cloned().unwrap_or_default();
                 s.scene = Some(Default::default());
@@ -245,8 +279,22 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 }
                 dirty=true;
             }
-            NetEvent::InventoryContents(folders) => {
-                if let Some(r)=&mut outfit { for f in folders { r.snapshot(&net,f); } }
+            NetEvent::Chat(c) => {
+                if matches!(c.chat_type,aurora_net::ChatType::Normal|aurora_net::ChatType::Shout|aurora_net::ChatType::Whisper|aurora_net::ChatType::Region) {
+                    state().menu.receive(&c.from_name,&c.message);
+                }
+            }
+            NetEvent::TeleportFailed{..}=>state().menu.teleport=2,
+            NetEvent::TeleportLocal{..}=>state().menu.teleport=0,
+            NetEvent::InventoryContents(contents) => {
+                for f in contents {
+                    if Some(f.owner_id)==agent && waiting.remove(&f.folder_id) {
+                        let mut s=state();
+                        s.menu.inventory(&f);
+                        s.menu.pending=!waiting.is_empty();
+                    }
+                    if let Some(r)=&mut outfit {r.snapshot(&net,f);}
+                }
             }
             NetEvent::InventoryItems(items) => {
                 if let Some(r)=&mut outfit { for i in items { r.receive(i); } }

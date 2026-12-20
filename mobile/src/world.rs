@@ -9,6 +9,7 @@ use glam::{Vec3,Quat,Mat4};
 use std::{collections::HashMap,sync::Arc};
 
 pub struct Node {
+    pub name:String,
     pub position: Vec3,
     pub rotation: Quat,
     pub parent: u32,
@@ -26,7 +27,12 @@ impl Node {
     pub fn from(o:ObjectUpdate) -> Option<Self> {
         if !o.is_avatar() && o.pcode != LL_PCODE_VOLUME { return None; }
         if !o.position.is_finite() || !o.rotation.is_finite() || !o.scale.is_finite() { return None; }
-        Some(Self {position:o.position,rotation:o.rotation,parent:o.parent_id,avatar:o.is_avatar(),
+        let name=if o.is_avatar() {
+            let first=o.name_value("FirstName").unwrap_or_default();
+            let last=o.name_value("LastName").filter(|s|s!="Resident").unwrap_or_default();
+            format!("{first} {last}").trim().to_owned()
+        } else {String::new()};
+        Some(Self {name,position:o.position,rotation:o.rotation,parent:o.parent_id,avatar:o.is_avatar(),
             item:o.name_value("AttachItemID").and_then(|s|s.trim().parse().ok()),point:o.attachment_point(),id:o.full_id,materials:o.extra.render_materials,size:o.scale,volume:o.volume,te:o.texture_entry})
     }
 }
@@ -316,7 +322,7 @@ impl World {
 mod tests {
     use super::*;
     fn node(parent:u32,position:Vec3) -> Node {
-        Node {parent,position,rotation:Quat::IDENTITY,avatar:false,size:Vec3::ONE,
+        Node {name:String::new(),parent,position,rotation:Quat::IDENTITY,avatar:false,size:Vec3::ONE,
             volume:aurora_prim::RawShape::default().to_params(),point:0,item:None,te:None,id:Uuid::nil(),materials:Vec::new()}
     }
     #[test]

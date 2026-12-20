@@ -5,6 +5,7 @@ import android.content.*;
 import android.graphics.*;
 import android.graphics.drawable.ColorDrawable;
 import android.hardware.input.InputManager;
+import android.hardware.display.DisplayManager;
 import android.os.*;
 import android.text.*;
 import android.view.*;
@@ -12,7 +13,7 @@ import android.widget.*;
 import java.util.Arrays;
 import java.util.UUID;
 
-public final class ViewerActivity extends NativeActivity implements InputManager.InputDeviceListener {
+public final class ViewerActivity extends NativeActivity implements InputManager.InputDeviceListener, DisplayManager.DisplayListener {
     static { System.loadLibrary("monsta"); }
     private static native void input(int kind, int id, float x, float y, float z, float w);
     private static native void connect(String user, char[] secret, String code, String install, String version, boolean restore);
@@ -23,7 +24,146 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     private Dialog overlay;
     private AlertDialog form;
     private Button action, view;
-    private boolean first;
+    boolean first,stats=true;
+    static native String panel(int page);
+    static native boolean command(int kind,String value);
+    private FrameLayout root;
+    private MenuPanel menu;
+    private Presentation lower;
+    private DisplayManager displays;
+    private Button menuButton;
+    private int preference=-2;
+    private boolean active;
+    private String statusLabel="";
+    private boolean isThor(){
+        String id=(Build.MODEL+" "+Build.PRODUCT+" "+Build.DEVICE).toLowerCase(java.util.Locale.ROOT);
+        return id.contains("thor") && (id.contains("ayn") || Build.MANUFACTURER.equalsIgnoreCase("ayn")
+            || Build.BRAND.equalsIgnoreCase("ayn") || Build.MODEL.equalsIgnoreCase("thor"));
+    }
+    boolean online(){return phase==3;}
+    String statusText(){return statusLabel;}
+    void stats(boolean enabled){
+        stats=enabled;
+        getPreferences(MODE_PRIVATE).edit().putBoolean("stats",stats).apply();
+        updateLabel();
+    }
+    private void updateLabel(){
+        label.setText(stats?statusLabel:statusLabel.split("\\n",2)[0]);
+    }
+    void setCamera(boolean target){
+        if(!online())return;
+        first=target;
+        input(5,first?1:0,0,0,0,0);
+        view.setText(first?R.string.third:R.string.first);
+    }
+
+    java.util.List<Display> screens(){
+        int primary=getWindowManager().getDefaultDisplay().getDisplayId();
+        java.util.List<Display> result=new java.util.ArrayList<>();
+        for(Display d:displays.getDisplays()){
+            if(d.getDisplayId()==primary || !d.isValid() || d.getState()==Display.STATE_OFF)continue;
+            if((d.getFlags()&Display.FLAG_PRESENTATION)!=0 || isThor())result.add(d);
+        }
+        return result;
+    }
+    void hideMenu(){
+        reset();
+        if(menu!=null && lower==null){
+            menu.open(0);
+            root.removeView(menu);
+            menu=null;
+        }
+    }
+    private void showMenu(){
+        reset();
+        if(menu!=null){menu.open(0);return;}
+        menu=new MenuPanel(this,this,false);
+        root.addView(menu,new FrameLayout.LayoutParams(-1,-1));
+    }
+    private void toggleMenu(){
+        if(lower!=null)route(-1);
+        else if(menu!=null)hideMenu();
+        else showMenu();
+    }
+    void route(int target){
+        preference=target;
+        // Display IDs are temporary. Only remember main-screen or automatic routing.
+        if(target<0)getPreferences(MODE_PRIVATE).edit().putInt("screen",target).apply();
+        attachScreen(true);
+    }
+    private void detach(){
+        reset();
+        if(lower!=null){
+            Presentation old=lower;
+            lower=null;menu=null;
+            old.dismiss();
+        }else hideMenu();
+        menuButton.setText(R.string.menu);
+    }
+    private void attachScreen(boolean explicit){
+        if(!active)return;
+        Display chosen=null;
+        for(Display d:screens()){
+            if(preference==d.getDisplayId()){chosen=d;break;}
+            if(preference==-2 && isThor() && d.getDisplayId()!=Display.DEFAULT_DISPLAY
+                && (d.getFlags()&Display.FLAG_SECURE)!=0
+                && (chosen==null || d.getDisplayId()<chosen.getDisplayId()))chosen=d;
+        }
+        if(chosen==null){
+            if(lower!=null || explicit){detach();showMenu();}
+            return;
+        }
+        if(lower!=null && lower.getDisplay().getDisplayId()==chosen.getDisplayId() && lower.isShowing()){
+            if(explicit)menu.open(0);
+            return;
+        }
+        detach();
+        try{
+            Presentation p=new Presentation(this,chosen,android.R.style.Theme_Material_NoActionBar_Fullscreen){
+                @Override public void onBackPressed(){if(menu!=null)menu.back();}
+                @Override public boolean dispatchGenericMotionEvent(MotionEvent e){
+                    if(e.isFromSource(InputDevice.SOURCE_JOYSTICK))return overlay.dispatchGenericMotionEvent(e);
+                    return super.dispatchGenericMotionEvent(e);
+                }
+                @Override public boolean dispatchKeyEvent(KeyEvent e){
+                    if(menuKey(e))return true;
+                    return super.dispatchKeyEvent(e);
+                }
+            };
+            p.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            p.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            MenuPanel panel=new MenuPanel(p.getContext(),this,true);
+            p.setContentView(panel);
+            p.setOnDismissListener(d->{
+                if(lower==p){lower=null;menu=null;menuButton.setText(R.string.menu);if(active)showMenu();}
+            });
+            p.show();
+            lower=p;menu=panel;
+            menuButton.setText(R.string.main_display);
+        }catch(WindowManager.InvalidDisplayException | WindowManager.BadTokenException | SecurityException ex){
+            Toast.makeText(this,R.string.screen_error,Toast.LENGTH_SHORT).show();
+            showMenu();
+        }
+    }
+    private boolean menuKey(KeyEvent e){
+        if(e.getKeyCode()==KeyEvent.KEYCODE_BUTTON_START){
+            if(e.getAction()==KeyEvent.ACTION_UP){
+                if(lower!=null)menu.open(0);else toggleMenu();
+            }
+            return true;
+        }
+        if(e.getKeyCode()==KeyEvent.KEYCODE_BUTTON_B && menu!=null){
+            if(e.getAction()==KeyEvent.ACTION_UP)menu.back();
+            return true;
+        }
+        return false;
+    }
+    public void onDisplayAdded(int id){attachScreen(false);}
+    public void onDisplayChanged(int id){attachScreen(false);}
+    public void onDisplayRemoved(int id){
+        if(preference==id)preference=-1;
+        attachScreen(false);
+    }
     private TextView label;
     private int phase;
     private int controller = -1;
@@ -46,13 +186,15 @@ public final class ViewerActivity extends NativeActivity implements InputManager
                         if (counts.length == 4) detail += "\n" + getString(R.string.stats,counts[0],counts[1],counts[2],counts[3]);
                     }
                 }
-                label.setText(states[phase] + detail);
+                statusLabel=states[phase]+detail;
+                updateLabel();
                 action.setText(phase == 3 ? R.string.logout : busy() ? android.R.string.cancel : R.string.login);
                 action.setEnabled(phase != 4);
                 view.setVisibility(phase == 3 ? View.VISIBLE : View.GONE);
                 if (phase != 3) { first = false; view.setText(R.string.first); }
             }
-            main.postDelayed(this, 300);
+            if(menu!=null)menu.tick();
+            main.postDelayed(this, 350);
         }
     };
 
@@ -61,10 +203,23 @@ public final class ViewerActivity extends NativeActivity implements InputManager
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        displays=getSystemService(DisplayManager.class);
+        preference=getPreferences(MODE_PRIVATE).getInt("screen",-2);
+        stats=getPreferences(MODE_PRIVATE).getBoolean("stats",true);
         // A separate window keeps Android controls above NativeActivity's Vulkan surface.
         overlay = new Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen) {
+            @Override public void onBackPressed(){
+                if(menu!=null && lower==null){menu.back();return;}
+                if(lower!=null && menu.back())return;
+                super.onBackPressed();
+            }
+            @Override public boolean dispatchKeyEvent(KeyEvent e){
+                if(menuKey(e))return true;
+                return super.dispatchKeyEvent(e);
+            }
             @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
                 if (e.isFromSource(InputDevice.SOURCE_JOYSTICK) && e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                    if(menu!=null && lower==null)return true;
                     controller = e.getDeviceId();
                     float rx = e.getAxisValue(MotionEvent.AXIS_Z);
                     float ry = e.getAxisValue(MotionEvent.AXIS_RZ);
@@ -84,9 +239,11 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         };
         overlay.setOnCancelListener(d -> { logout(); finish(); });
         Window w = overlay.getWindow();
+        w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         FrameLayout layout = new FrameLayout(this);
+        root=layout;
         View world = new View(this);
         world.setOnTouchListener((v,e) -> {
             int a = e.getActionMasked();
@@ -115,11 +272,15 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         bar.addView(label,new LinearLayout.LayoutParams(0,-2,1));
         view = new Button(this);
         view.setText(R.string.first);
-        view.setOnClickListener(v -> {
-            first = !first;
-            input(5,first ? 1 : 0,0,0,0,0);
-            view.setText(first ? R.string.third : R.string.first);
-        });
+        view.setOnClickListener(v->setCamera(!first));
+        menuButton=new Button(this);
+        menuButton.setText(R.string.menu);
+        menuButton.setOnClickListener(v->toggleMenu());
+        for(Button b:new Button[]{view,menuButton,action}){
+            b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(pad,0,pad,0);b.setTextSize(12);
+        }
+        label.setTextSize(12);
+        bar.addView(menuButton);
         bar.addView(view);
         bar.addView(action);
         layout.addView(bar,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
@@ -190,12 +351,17 @@ public final class ViewerActivity extends NativeActivity implements InputManager
 
     @Override protected void onResume() {
         super.onResume();
+        active=true;
+        displays.registerDisplayListener(this,main);
+        attachScreen(false);
         getSystemService(InputManager.class).registerInputDeviceListener(this,main);
         main.removeCallbacks(refresh);
         refresh.run();
     }
     @Override protected void onPause() {
-        reset();
+        active=false;
+        displays.unregisterDisplayListener(this);
+        detach();
         main.removeCallbacks(refresh);
         getSystemService(InputManager.class).unregisterInputDeviceListener(this);
         super.onPause();

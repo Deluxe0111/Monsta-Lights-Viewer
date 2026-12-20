@@ -1,0 +1,118 @@
+//! Session-only snapshots for the touch menu. Never persist chat or inventory.
+use aurora_net::{ChatType,NetCommand,inventory::{FolderContents,InvFolder}};
+use crate::world::{World,agent_position};
+use glam::Vec3;
+use std::collections::{HashMap,HashSet,VecDeque};
+use uuid::Uuid;
+
+fn clean(s:&str)->String {
+    s.chars().filter(|c|!c.is_control()).take(1024).collect()
+}
+
+#[derive(Default)]
+pub struct Menu {
+    pub people:String,
+    pub location:String,
+    chat:VecDeque<String>,
+    places:HashMap<Uuid,(String,Uuid)>,
+    pub requested:bool,
+    pub pending:bool,
+    pub failed:bool,
+    pub teleport:i32,
+    pub commands:VecDeque<NetCommand>,
+}
+impl Menu {
+    pub fn snapshot(&self,page:i32)->String {
+        match page {
+            1=>self.people.clone(),
+            2=>self.chat.iter().cloned().collect::<Vec<_>>().join("\n"),
+            3=>{
+                let mut rows:Vec<_>=self.places.iter().map(|(id,(name,_))|format!("{name}\t{id}")).collect();
+                rows.sort_unstable();
+                format!("{}\t{}\n{}",if self.failed {2} else {i32::from(self.pending || self.requested)},self.teleport,rows.join("\n"))
+            }
+            5=>self.location.clone(),
+            _=>String::new(),
+        }
+    }
+    pub fn command(&mut self,kind:i32,value:&str)->bool {
+        if self.commands.len()>=8 {return false;}
+        match kind {
+            2 if !value.trim().is_empty() && value.len()<=1023 && !value.chars().any(char::is_control)=>{
+                self.commands.push_back(NetCommand::Chat{message:value.to_owned(),channel:0,chat_type:ChatType::Normal});
+            }
+            3 if !self.pending=>{self.requested=true;self.failed=false;}
+            4 if self.teleport!=1=>{
+                let Some((_,asset))=Uuid::parse_str(value).ok().and_then(|id|self.places.get(&id)) else {return false};
+                self.commands.push_back(NetCommand::TeleportLandmark(*asset));
+                self.teleport=1;
+            }
+            _=>return false
+        }
+        true
+    }
+    pub fn receive(&mut self,name:&str,message:&str) {
+        if message.is_empty() {return;}
+        if self.chat.len()>=80 {self.chat.pop_front();}
+        self.chat.push_back(format!("{}\t{}",clean(name),clean(message)));
+    }
+    pub fn begin(&mut self,pending:bool) {self.places.clear();self.pending=pending;}
+    pub fn inventory(&mut self,f:&FolderContents) {
+        for i in &f.items {
+            if i.asset_type==3 && !i.asset_id.is_nil() && i.parent==f.folder_id && self.places.len()<1000 {
+                self.places.insert(i.id,(clean(&i.name),i.asset_id));
+            }
+        }
+    }
+}
+
+pub fn folders(all:&[InvFolder])->Vec<Uuid> {
+    let mut selected:HashSet<_>=all.iter().filter(|f|f.type_default==3 && !f.id.is_nil()).map(|f|f.id).collect();
+    for _ in 0..16 {
+        let n=selected.len();
+        for f in all {
+            if selected.len()>=128 {break;}
+            if selected.contains(&f.parent) && !f.id.is_nil() {selected.insert(f.id);}
+        }
+        if selected.len()==n {break;}
+    }
+    selected.into_iter().take(128).collect()
+}
+
+pub fn nearby(world:&World,local:Option<u32>,origin:Vec3)->String {
+    let mut people=Vec::new();
+    for (&id,n) in &world.nodes {
+        if !n.avatar || Some(id)==local {continue;}
+        if let Some(p)=agent_position(&world.nodes,id) {
+            let distance=origin.distance(p);
+            if distance.is_finite() && distance<=crate::world::RANGE {
+                people.push((distance,clean(&n.name)));
+            }
+        }
+    }
+    people.sort_by(|a,b|a.0.total_cmp(&b.0));
+    people.into_iter().take(100).map(|(d,name)|format!("{name}\t{d:.0}")).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn only_known_landmarks_and_explicit_local_messages_are_queued() {
+    let mut m=Menu::default();
+    assert!(!m.command(4,"not a landmark"));
+    assert!(!m.command(2,&"é".repeat(512)));
+    assert!(m.command(2,"hello"));
+    assert!(matches!(m.commands.pop_front(),Some(NetCommand::Chat{channel:0,..})));
+    let key=Uuid::from_u128(1);
+    let asset=Uuid::from_u128(2);
+    m.places.insert(key,("Example".into(),asset));
+    assert!(m.command(4,&key.to_string()));
+    assert!(!m.command(4,&key.to_string()));
+    assert!(matches!(m.commands.pop_front(),Some(NetCommand::TeleportLandmark(a)) if a==asset));
+}
+#[test]
+fn chat_is_bounded_and_cannot_inject_rows() {
+    let mut m=Menu::default();
+    for _ in 0..100 {m.receive("Name\t","text\nline");}
+    let rows=m.snapshot(2);
+    assert_eq!(rows.lines().count(),80);
+    assert!(rows.lines().all(|l|l=="Name\ttextline"));
+}

@@ -5,7 +5,7 @@
     <string name="login">ログイン</string>
     <string name="logout">ログアウト</string>
     <string name="title">Second Life · メイングリッド</string>
-    <string name="warning">前回の場所に接続します。簡易表示のためアバターが不完全な場合があります。RLVa、HUD、チャットは未対応です。アプリを離れるとログアウトします。</string>
+    <string name="warning">前回の場所に接続します。簡易表示のためアバターが不完全な場合があります。RLVa、HUDは未対応です。アプリを離れるとログアウトします。</string>
     <string name="username">アカウント名</string>
     <string name="password">パスワード</string>
     <string name="mfa">認証コード（有効な場合）</string>
@@ -41,4 +41,39 @@
         <item>L28 · ログインを拒否されました。</item>
     </string-array>
     <string name="restore">外見を更新し、現在の服装に不足しているアタッチメントを装着する</string>
+    <string name="menu">メニュー</string>
+    <string name="people">近くの人</string>
+    <string name="near_chat">近くのチャット</string>
+    <string name="landmarks">ランドマーク</string>
+    <string name="camera">カメラ</string>
+    <string name="region">リージョン</string>
+    <string name="settings">設定</string>
+    <string name="back_menu">‹ メニュー</string>
+    <string name="close_menu">閉じる</string>
+    <string name="sign_hint">ログインすると表示されます。</string>
+    <string name="nobody">96 m以内に他のアバターはいません。</string>
+    <string name="resident">住人</string>
+    <string name="chat_empty">近くのチャットがここに表示されます。</string>
+    <string name="say">近くの人に話す…</string>
+    <string name="send">送信</string>
+    <string name="rejected">操作できませんでした。チャットは短くしてお試しください。</string>
+    <string name="loading">ランドマークを読み込み中…</string>
+    <string name="no_places">ランドマークフォルダーは空です。</string>
+    <string name="partial">一部のフォルダーを読み込めませんでした。更新してください。</string>
+    <string name="refresh">更新</string>
+    <string name="teleport">テレポート</string>
+    <string name="go_to">%1$s にテレポートしますか？</string>
+    <string name="travelling">テレポート中…</string>
+    <string name="tp_failed">テレポートできませんでした。</string>
+    <string name="first_person">一人称</string>
+    <string name="third_person">三人称</string>
+    <string name="position">位置</string>
+    <string name="stats_toggle">描画統計を表示</string>
+    <string name="menu_display">メニュー画面</string>
+    <string name="main_display">メイン画面</string>
+    <string name="automatic">AYN Thor で自動</string>
+    <string name="screen_error">この画面は使えないためメイン画面に戻ります。</string>
+    <string name="screen_hint">チャットや名前が表示されるため、信頼できる画面を選択してください。</string>
+    <string name="range_hint">近くの住人 · 最大96 m</string>
+    <string name="grid_title">Monsta Lights</string>
 </resources>

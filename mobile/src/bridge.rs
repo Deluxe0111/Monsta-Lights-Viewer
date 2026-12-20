@@ -86,3 +86,18 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_connect(
         accepted_next_servers: Vec::new(),
     },restore!=0);
 }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_panel(env:JNIEnv,_:JClass,page:i32)->jstring {
+    let s=session::state();
+    let data=if s.phase==3 {s.menu.snapshot(page)} else {String::new()};
+    drop(s);
+    env.new_string(data).map(|v|v.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_command(mut env:JNIEnv,_:JClass,kind:i32,value:JString)->u8 {
+    let Ok(v)=env.get_string(&value) else {return 0};
+    let mut s=session::state();
+    u8::from(s.phase==3 && s.menu.command(kind,&String::from(v)))
+}

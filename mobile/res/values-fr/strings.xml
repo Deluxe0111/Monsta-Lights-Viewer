@@ -5,7 +5,7 @@
     <string name="login">Connexion</string>
     <string name="logout">Déconnexion</string>
     <string name="title">Second Life · Grille principale</string>
-    <string name="warning">Connexion au dernier emplacement. Formes simplifiées, avatar potentiellement incomplet. RLVa, HUD et chat indisponibles. Quitter ferme la session.</string>
+    <string name="warning">Connexion au dernier emplacement. Formes simplifiées, avatar potentiellement incomplet. RLVa et HUD indisponibles. Quitter ferme la session.</string>
     <string name="username">Nom du compte</string>
     <string name="password">Mot de passe</string>
     <string name="mfa">Code de validation (si activé)</string>
@@ -41,4 +41,39 @@
         <item>L28 · Connexion refusée.</item>
     </string-array>
     <string name="restore">Actualiser mon apparence et porter les accessoires manquants de ma tenue actuelle</string>
+    <string name="menu">Menu</string>
+    <string name="people">Personnes</string>
+    <string name="near_chat">Chat local</string>
+    <string name="landmarks">Repères</string>
+    <string name="camera">Caméra</string>
+    <string name="region">Région</string>
+    <string name="settings">Réglages</string>
+    <string name="back_menu">‹ Menu</string>
+    <string name="close_menu">Fermer</string>
+    <string name="sign_hint">Connectez-vous pour voir cette fenêtre.</string>
+    <string name="nobody">Aucun autre avatar à moins de 96 m.</string>
+    <string name="resident">Résident</string>
+    <string name="chat_empty">Les messages locaux apparaîtront ici.</string>
+    <string name="say">Écrire à proximité…</string>
+    <string name="send">Envoyer</string>
+    <string name="rejected">Action impossible. Pour le chat, essayez un message plus court.</string>
+    <string name="loading">Chargement des repères…</string>
+    <string name="no_places">Aucun repère dans votre dossier Repères.</string>
+    <string name="partial">Dossiers manquants. Touchez Actualiser pour réessayer.</string>
+    <string name="refresh">Actualiser</string>
+    <string name="teleport">Se téléporter</string>
+    <string name="go_to">Se téléporter vers %1$s ?</string>
+    <string name="travelling">Téléportation…</string>
+    <string name="tp_failed">Échec de la téléportation. Réessayez.</string>
+    <string name="first_person">Première personne</string>
+    <string name="third_person">Troisième personne</string>
+    <string name="position">Position</string>
+    <string name="stats_toggle">Afficher les statistiques de rendu</string>
+    <string name="menu_display">Écran du menu</string>
+    <string name="main_display">Écran principal</string>
+    <string name="automatic">Automatique sur AYN Thor</string>
+    <string name="screen_error">Écran indisponible. Retour sur écran principal.</string>
+    <string name="screen_hint">Choisissez un écran de confiance. Le chat et les noms y seront visibles.</string>
+    <string name="range_hint">À proximité · 96 m maximum</string>
+    <string name="grid_title">Monsta Lights</string>
 </resources>
