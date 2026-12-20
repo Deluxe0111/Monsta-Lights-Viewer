@@ -55,6 +55,20 @@ pub(crate) fn is_linden_host(host: &str) -> bool {
         .any(|domain| host == *domain || host.strip_suffix(domain).is_some_and(|rest| rest.ends_with('.')))
 }
 
+pub(crate) fn mobile_login_config() -> Result<rustls::ClientConfig, Error> {
+    // The APK has no Java platform-verifier component. Keep normal WebPKI
+    // hostname and chain verification for every login and public HTTP request.
+    // Never use the simulator-only verifier for account traffic.
+    let (linden, mut roots) = bundled_roots();
+    roots.roots.extend(linden.roots);
+    let mut config = rustls::ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(config)
+}
+
 /// A reqwest client configuration with the simulator rules, for
 /// `ClientBuilder::tls_backend_preconfigured`. HTTP/1.1 only, as the
 /// clients it replaces (reqwest is built without HTTP/2 here).

@@ -545,6 +545,31 @@ fn parse_success(v: Llsd) -> Result<LoginResponse, LoginError> {
     })
 }
 
+fn transport_error(e: reqwest::Error) -> LoginError {
+    #[cfg(not(target_os = "android"))]
+    return LoginError::Http(e.without_url().to_string());
+    #[cfg(target_os = "android")]
+    {
+        use std::error::Error;
+        let mut source = e.source();
+        let mut kind = if e.is_timeout() { "timeout" } else if e.is_connect() { "connect" } else { "response" };
+        while let Some(cause) = source {
+            // Inspect locally, never forward an address, URL or raw OS message.
+            let msg = cause.to_string().to_ascii_lowercase();
+            if cause.is::<rustls::Error>() || msg.contains("certificate") || msg.contains("tls handshake") {
+                kind = "tls";
+                break;
+            }
+            if msg.contains("dns") || msg.contains("lookup address") || msg.contains("name resolution") {
+                kind = "dns";
+                break;
+            }
+            source = cause.source();
+        }
+        LoginError::Http(kind.to_owned())
+    }
+}
+
 /// Perform the login exchange, following "indeterminate" redirects where
 /// `next_server` allows. `http` follows its HTTP redirects with
 /// `redirect_policy`.
@@ -560,7 +585,7 @@ pub async fn login(http: &reqwest::Client, req: &LoginRequest) -> Result<LoginRe
             .body(body)
             .send()
             .await
-            .map_err(|e| LoginError::Http(e.without_url().to_string()))?;
+            .map_err(transport_error)?;
         let status = resp.status();
         // where the client's own redirects (same server) ended
         let at = resp.url().clone();
@@ -576,7 +601,7 @@ pub async fn login(http: &reqwest::Client, req: &LoginRequest) -> Result<LoginRe
             uri = next.into();
             continue;
         }
-        let bytes = resp.bytes().await.map_err(|e| LoginError::Http(e.without_url().to_string()))?;
+        let bytes = resp.bytes().await.map_err(transport_error)?;
         if !status.is_success() {
             return Err(LoginError::Http(format!("HTTP {status}")));
         }

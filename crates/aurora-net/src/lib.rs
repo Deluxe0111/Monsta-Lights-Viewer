@@ -177,25 +177,42 @@ fn asset_limits(mode: AssetConnections, fixed: Option<usize>) -> (Option<usize>,
 
 impl NetClient {
     pub fn new(asset_connections: AssetConnections) -> Result<NetClient, NetError> {
+        Self::build(asset_connections, false)
+    }
+
+    /// APK and offline smoke tests use the same explicit trust roots.
+    pub fn new_mobile() -> Result<NetClient, NetError> {
+        Self::build(AssetConnections::Limited, true)
+    }
+
+    fn build(asset_connections: AssetConnections, mobile: bool) -> Result<NetClient, NetError> {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(3)
             .thread_name("aurora-net")
             .enable_all()
             .build()?;
         // Login (public host): standard verification, plus Linden Lab's own CA.
-        let ll_ca = reqwest::Certificate::from_pem_bundle(include_bytes!("../lindenlab.pem")).unwrap_or_default();
-        let http = reqwest::Client::builder()
+        let mobile_tls = mobile.then(sim_tls::mobile_login_config).transpose()
+            .map_err(|e| NetError::Http(format!("login TLS: {e}")))?;
+        let public_client = || {
+            let builder = reqwest::Client::builder();
+            if let Some(config) = &mobile_tls {
+                builder.tls_backend_preconfigured(config.clone())
+            } else {
+                let ca = reqwest::Certificate::from_pem_bundle(include_bytes!("../lindenlab.pem")).unwrap_or_default();
+                builder.tls_certs_merge(ca)
+            }
+        };
+        let http = public_client()
             .user_agent(aurora_version::user_agent())
             .connect_timeout(std::time::Duration::from_secs(15))
-            .tls_certs_merge(ll_ca.clone())
             .build()
             .map_err(|e| NetError::Http(e.to_string()))?;
         // The login request itself: the same, with redirects to the same
         // server only (login::next_server decides on the others).
-        let login_http = reqwest::Client::builder()
+        let login_http = public_client()
             .user_agent(aurora_version::user_agent())
             .connect_timeout(std::time::Duration::from_secs(15))
-            .tls_certs_merge(ll_ca)
             .redirect(login::redirect_policy())
             .build()
             .map_err(|e| NetError::Http(e.to_string()))?;

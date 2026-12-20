@@ -454,6 +454,19 @@ pub(crate) async fn run_session(sh: &Shared, req: LoginRequest, cmd_rx: &mut mps
                 LoginError::TosRequired(message) | LoginError::CriticalMessage(message) if !message.trim().is_empty() => {
                     message.trim().to_owned()
                 }
+                #[cfg(target_os = "android")]
+                LoginError::Refused { reason, .. } => match reason.as_str() {
+                    "update" | "optional" => "viewer-update",
+                    "presence" => "presence",
+                    "disabled" | "blocked" => "account",
+                    "maintenance" | "internal" => "maintenance",
+                    "region" | "location" => "location",
+                    _ => "refused",
+                }.to_owned(),
+                #[cfg(target_os = "android")]
+                LoginError::XmlRpc(_) | LoginError::Malformed(_) => "invalid-reply".to_owned(),
+                #[cfg(target_os = "android")]
+                LoginError::Stopped(_) => "redirect".to_owned(),
                 _ => e.to_string(),
             };
             emit(

@@ -16,8 +16,25 @@
         <item>Vérifiez vos identifiants.</item>
         <item>Consultez le message dans la version de bureau.</item>
         <item>Fermeture de la session précédente.</item>
-        <item>Échec de connexion. Réessayez.</item>
+        <item>L09 · Échec inattendu.</item>
         <item>Délai dépassé.</item>
         <item>Déconnecté.</item>
+        <item>L12 · Service réseau indisponible.</item>
+        <item>L13 · Initialisation HTTPS impossible.</item>
+        <item>L14 · Connexion à la région impossible.</item>
+        <item>L15 · Résolution DNS impossible.</item>
+        <item>L16 · Connexion sécurisée impossible. Vérifiez la date et l’heure.</item>
+        <item>L17 · Délai de connexion dépassé.</item>
+        <item>L18 · Serveur inaccessible.</item>
+        <item>L19 · Réponse interrompue.</item>
+        <item>L20 · Trop de tentatives. Patientez.</item>
+        <item>L21 · Service indisponible.</item>
+        <item>L22 · Erreur HTTP.</item>
+        <item>L23 · Réponse inattendue.</item>
+        <item>L24 · Redirection bloquée.</item>
+        <item>L25 · Mise à jour requise.</item>
+        <item>L26 · Accès au compte restreint.</item>
+        <item>L27 · Dernier emplacement indisponible.</item>
+        <item>L28 · Connexion refusée.</item>
     </string-array>
 </resources>

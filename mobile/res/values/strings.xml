@@ -16,8 +16,25 @@
         <item>Check your account name and password.</item>
         <item>Review the required notice in the desktop viewer first.</item>
         <item>Previous session closing. Please wait.</item>
-        <item>Login failed. Check your connection and try again.</item>
+        <item>L09 · Unexpected login failure.</item>
         <item>Connection timed out.</item>
         <item>Disconnected.</item>
+        <item>L12 · Network worker unavailable.</item>
+        <item>L13 · HTTPS client setup failed.</item>
+        <item>L14 · Signed in, but region socket failed.</item>
+        <item>L15 · Cannot resolve login server.</item>
+        <item>L16 · Secure connection failed. Check device date and time.</item>
+        <item>L17 · Login server timed out.</item>
+        <item>L18 · Cannot reach login server.</item>
+        <item>L19 · Login response interrupted.</item>
+        <item>L20 · Too many attempts. Wait before retrying.</item>
+        <item>L21 · Login service unavailable.</item>
+        <item>L22 · Login server returned an HTTP error.</item>
+        <item>L23 · Unexpected login reply.</item>
+        <item>L24 · Login redirect blocked.</item>
+        <item>L25 · Server requested a viewer update.</item>
+        <item>L26 · Account access restricted.</item>
+        <item>L27 · Last location unavailable.</item>
+        <item>L28 · Grid declined login.</item>
     </string-array>
 </resources>

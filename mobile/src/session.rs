@@ -1,6 +1,6 @@
 //! Single foreground session. Only non-sensitive UI codes and display geometry
 //! cross back to the activity. No login response, grid error text or chat is logged.
-use aurora_net::{AgentControls, AssetConnections, LoginRequest, NetClient, NetCommand, NetEvent, control};
+use aurora_net::{AgentControls, NetError, LoginRequest, NetClient, NetCommand, NetEvent, control};
 use glam::{Quat, Vec2, Vec3};
 use std::{collections::HashMap, sync::{LazyLock, Mutex, MutexGuard}, time::{Duration, Instant}};
 
@@ -43,7 +43,7 @@ pub fn start(req: LoginRequest) {
         s.generation += 1;
                 crate::bridge::wake();
     });
-    if worker.is_err() { state().phase = 9; }
+    if worker.is_err() { state().phase = 12; }
 }
 
 pub fn stop() {
@@ -72,7 +72,11 @@ fn controls(at: Vec3, (v, yaw, pitch): (Vec2, f32, f32)) -> AgentControls {
 }
 
 fn session(req: LoginRequest) -> i32 {
-    let Ok(net) = NetClient::new(AssetConnections::Limited) else { return 9 };
+    let net = match NetClient::new_mobile() {
+        Ok(net) => net,
+        Err(NetError::Io(_)) => return 12,
+        Err(NetError::Http(_)) => return 13,
+    };
     if state().stop { return 0; }
     net.send(NetCommand::Login(Box::new(req)));
     let mut started = Instant::now();
@@ -130,10 +134,12 @@ fn session(req: LoginRequest) -> i32 {
         }
         match event {
             NetEvent::LoginFailed { mfa_required, tos_required, critical_required, bad_credentials,
-                                    previous_session, next_server, .. } => {
+                                    previous_session, next_server, error } => {
+                if agent.is_some() { return 14; }
                 return if mfa_required { 5 } else if bad_credentials { 6 }
-                    else if tos_required || critical_required || next_server.is_some() { 7 }
-                    else if previous_session { 8 } else { 9 };
+                    else if tos_required || critical_required { 7 }
+                    else if next_server.is_some() { 24 }
+                    else if previous_session { 8 } else { failure_code(&error) };
             }
             NetEvent::LoggedIn(login) => {
                 agent = Some(login.agent_id);
@@ -222,4 +228,42 @@ fn forward_right_and_release() {
     assert_eq!(c.control_flags, control::AT_POS | control::LEFT_NEG);
     assert!((c.camera_at - Vec3::Y).length() < 0.001);
     assert_eq!(controls(Vec3::ZERO, Default::default()).control_flags, 0);
+}
+
+// Pass only a fixed, localised status to Java. Never display raw server text.
+fn failure_code(error: &str) -> i32 {
+    match error {
+        "network error: dns" => 15,
+        "network error: tls" => 16,
+        "network error: timeout" => 17,
+        "network error: connect" => 18,
+        "network error: response" => 19,
+        "network error: HTTP 429 Too Many Requests" => 20,
+        s if s.starts_with("network error: HTTP 5") => 21,
+        s if s.starts_with("network error: HTTP ") => 22,
+        "invalid-reply" => 23,
+        "redirect" => 24,
+        "viewer-update" => 25,
+        "account" => 26,
+        "maintenance" => 21,
+        "location" => 27,
+        "presence" => 8,
+        "refused" => 28,
+        _ => 9,
+    }
+}
+
+#[test]
+fn mobile_clients_construct_without_a_grid() {
+    let _client = NetClient::new_mobile().expect("mobile HTTP and simulator setup");
+}
+
+#[test]
+fn only_known_failure_categories_reach_the_ui() {
+    assert_eq!(failure_code("network error: tls"), 16);
+    assert_eq!(failure_code("network error: dns"), 15);
+    assert_eq!(failure_code("network error: HTTP 503 Service Unavailable"), 21);
+    assert_eq!(failure_code("network error: HTTP 429 Too Many Requests"), 20);
+    assert_eq!(failure_code("refused"), 28);
+    assert_eq!(failure_code("unrecognised server text"), 9);
 }

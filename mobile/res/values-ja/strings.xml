@@ -16,8 +16,25 @@
         <item>アカウント名とパスワードを確認してください。</item>
         <item>デスクトップ版でお知らせを確認してください。</item>
         <item>前回のセッションを終了中です。</item>
-        <item>接続できませんでした。再試行してください。</item>
+        <item>L09 · 予期しないエラー。</item>
         <item>接続がタイムアウトしました。</item>
         <item>切断されました。</item>
+        <item>L12 · ネットワークを開始できません。</item>
+        <item>L13 · HTTPS の初期化に失敗しました。</item>
+        <item>L14 · リージョンに接続できません。</item>
+        <item>L15 · DNS 解決に失敗しました。</item>
+        <item>L16 · 安全な接続に失敗しました。日時を確認してください。</item>
+        <item>L17 · ログインがタイムアウトしました。</item>
+        <item>L18 · サーバーに接続できません。</item>
+        <item>L19 · 応答が中断されました。</item>
+        <item>L20 · しばらく待って再試行してください。</item>
+        <item>L21 · サービス停止中です。</item>
+        <item>L22 · HTTP エラー。</item>
+        <item>L23 · 不明な応答です。</item>
+        <item>L24 · 転送をブロックしました。</item>
+        <item>L25 · 更新が必要です。</item>
+        <item>L26 · アカウントが制限されています。</item>
+        <item>L27 · 前回の場所を利用できません。</item>
+        <item>L28 · ログインを拒否されました。</item>
     </string-array>
 </resources>
