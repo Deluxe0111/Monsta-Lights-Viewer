@@ -7,7 +7,9 @@ macro_rules! character {
     ($name:literal) => { include_bytes!(concat!("../../crates/aurora-viewer/assets/character/", $name)) };
 }
 
+pub type Bindings=std::sync::Arc<Vec<(usize,Mat4)>>;
 pub struct Face {
+    pub skin:Vec<[u32;2]>,
     pub points: Vec<[f32;3]>,
     pub normals: Vec<[f32;3]>,
     pub uvs: Vec<[f32;2]>,
@@ -17,20 +19,29 @@ pub struct Face {
 pub struct Model {
     pub faces: Vec<Face>,
     pub rigged: bool,
+    pub bind:Bindings,
 }
 
 impl Model {
     pub fn bytes(&self) -> usize {
-        self.faces.iter().map(|f| (f.points.len()+f.normals.len())*12 + f.indices.len()*2+f.uvs.len()*8).sum()
+        self.faces.iter().map(|f| (f.points.len()+f.normals.len())*12 + f.indices.len()*2+(f.uvs.len()+f.skin.len())*8).sum()
     }
 }
 
 static SKELETON: LazyLock<Option<Skeleton>> = LazyLock::new(||
     Skeleton::parse(character!("avatar_skeleton.xml")).ok());
 
+pub fn skeleton()->&'static Skeleton { SKELETON.as_ref().expect("packaged skeleton") }
+
+fn pack(j:[u8;4],weights:[f32;4])->[u32;2] {
+    let sum=weights.iter().sum::<f32>();
+    let w=weights.map(|v|(v*255./sum.max(0.00001)).round() as u8);
+    [u32::from_le_bytes(j),u32::from_le_bytes(w)]
+}
+
 // Lower the arms from the reference T-pose with the same shoulder transform
 // for base vertices, clothing bones and rigid attachment anchors.
-fn rest_pose(sk:&Skeleton, index:usize) -> Mat4 {
+pub fn rest_pose(sk:&Skeleton, index:usize) -> Mat4 {
     let mut cursor = Some(index);
     while let Some(j) = cursor {
         let bone = &sk.joints[j];
@@ -47,7 +58,7 @@ fn rest_pose(sk:&Skeleton, index:usize) -> Mat4 {
 
 // LLM weights index adjacent entries in the depth-first render list.
 // See aurora-viewer/src/scene/avatar.rs render_list and llm_skin.
-fn pose_body(m:&mut aurora_assets::LlmMesh) {
+fn pose_body(m:&mut aurora_assets::LlmMesh,skin:&mut Vec<[u32;2]>) {
     let Some(sk) = SKELETON.as_ref() else { return };
     let Some(root) = sk.find("mPelvis") else { return };
     let pelvis = sk.joints[root].world_position();
@@ -62,17 +73,12 @@ fn pose_body(m:&mut aurora_assets::LlmMesh) {
         if slots.last()!=Some(&ancestor) { slots.push(ancestor); }
         slots.push(Some(i));
     }
-    let palette: Vec<_> = slots.into_iter().map(|j| j.map_or(Mat4::IDENTITY, |i| rest_pose(sk,i))).collect();
+    let index=|i:usize|slots.get(i).copied().flatten().unwrap_or(root) as u8;
     for (i,p) in m.positions.iter_mut().enumerate() {
-        let w = m.weights.get(i).copied().unwrap_or(0.).max(0.);
-        let a = palette.get(w as usize).copied().unwrap_or(Mat4::IDENTITY);
-        let b = palette.get((w as usize).saturating_add(1)).copied().unwrap_or(a);
-        let point = Vec3::from_array(*p);
-        *p = (a.transform_point3(point).lerp(b.transform_point3(point),w.fract()) - pelvis).to_array();
-        if let Some(n) = m.normals.get_mut(i) {
-            let normal = Vec3::from_array(*n);
-            *n = a.transform_vector3(normal).lerp(b.transform_vector3(normal),w.fract()).normalize_or_zero().to_array();
-        }
+        let w=m.weights.get(i).copied().unwrap_or(0.).max(0.);
+        skin.push(pack([index(w as usize),index((w as usize).saturating_add(1)),0,0],
+            [1.-w.fract(),w.fract(),0.,0.]));
+        *p=(Vec3::from_array(*p)-pelvis).to_array();
     }
 }
 
@@ -84,7 +90,7 @@ fn joint(name: &str) -> Option<Mat4> {
 }
 
 // Same attachment definitions as scene/avatar.rs. HUD points never enter the world.
-static ANCHORS: LazyLock<std::collections::HashMap<u8,(Vec3,Quat)>> = LazyLock::new(|| {
+static ANCHORS: LazyLock<std::collections::HashMap<u8,(Vec3,Quat,usize)>> = LazyLock::new(|| {
     let xml = include_str!("../../crates/aurora-viewer/assets/character/avatar_lad.xml");
     let mut out = std::collections::HashMap::new();
     for tag in xml.split("<attachment_point").skip(1) {
@@ -92,70 +98,68 @@ static ANCHORS: LazyLock<std::collections::HashMap<u8,(Vec3,Quat)>> = LazyLock::
         let attr = |key:&str| attrs.split_once(&format!("{key}=\"")).and_then(|(_,r)| r.split_once('"')).map(|(v,_)| v);
         let Some(id) = attr("id").and_then(|v| v.parse::<u8>().ok()) else { continue };
         if (31..=38).contains(&id) { continue; }
+        let Some(bone)=attr("joint").and_then(|name|skeleton().find(name)) else {continue};
         let Some(m) = attr("joint").and_then(joint) else { continue };
         let vector = |name| {
             let mut xyz = attr(name).unwrap_or("").split_whitespace().filter_map(|s| s.parse::<f32>().ok());
             Vec3::new(xyz.next().unwrap_or_default(),xyz.next().unwrap_or_default(),xyz.next().unwrap_or_default())
         };
         let (_,r,_) = m.to_scale_rotation_translation();
-        out.insert(id,(m.transform_point3(vector("position")),r * aurora_assets::skeleton::maya_q_xyz(vector("rotation"))));
+        out.insert(id,(m.transform_point3(vector("position")),r * aurora_assets::skeleton::maya_q_xyz(vector("rotation")),bone));
     }
     out
 });
 
-pub fn anchor(point:u8) -> Option<(Vec3,Quat)> { ANCHORS.get(&point).copied() }
+pub fn anchor(point:u8) -> Option<(Vec3,Quat)> { ANCHORS.get(&point).map(|a|(a.0,a.1)) }
+pub fn anchor_bone(point:u8)->Option<usize> { ANCHORS.get(&point).map(|a|a.2) }
 
 // A neutral solid base bridges the interval before avatar attachments arrive.
-pub static BODY: LazyLock<Model> = LazyLock::new(|| {
+pub static BODY: LazyLock<Model> = LazyLock::new(||body(&[]));
+pub fn body(values:&[u8])->Model {
+    let weights=crate::shape::PARAMS.effective_weights(values);
     let mut faces = Vec::new();
-    for bytes in [character!("avatar_head.llm").as_slice(), character!("avatar_upper_body.llm").as_slice(),
-                  character!("avatar_lower_body.llm").as_slice()] {
+    for (file,bytes) in [("avatar_head.llm",character!("avatar_head.llm").as_slice()),
+        ("avatar_upper_body.llm",character!("avatar_upper_body.llm").as_slice()),
+        ("avatar_lower_body.llm",character!("avatar_lower_body.llm").as_slice())] {
         if let Ok(mut m) = aurora_assets::parse_llm(bytes) {
-            pose_body(&mut m);
-            faces.push(Face { points: m.positions, uvs: m.uvs, normals: m.normals,
+            crate::shape::morph(file,&mut m,&weights);
+            let mut skin=Vec::new();
+            pose_body(&mut m,&mut skin);
+            faces.push(Face {skin, points: m.positions, uvs: m.uvs, normals: m.normals,
                 indices: m.faces.into_iter().flatten().collect() });
         }
     }
-    Model { faces, rigged: false }
-});
+    let sk=skeleton();
+    let origin=Mat4::from_translation(sk.joints[sk.find("mPelvis").unwrap()].world_position());
+    let bind=sk.joints.iter().enumerate().map(|(i,j)|(i,j.world.inverse()*origin)).collect();
+    Model {faces,rigged:true,bind:std::sync::Arc::new(bind)}
+}
 
 pub fn prim(params: &aurora_prim::VolumeParams,lod:u8) -> Model {
     let faces = aurora_prim::generate_volume(params, match lod {3=>4.,2=>2.5,_=>1.5}).faces.into_iter().map(|f| Face {
-        points: f.positions, uvs: f.uvs, normals: f.normals, indices: f.indices,
+        skin:Vec::new(),points: f.positions, uvs: f.uvs, normals: f.normals, indices: f.indices,
     }).collect();
-    Model { faces, rigged: false }
+    Model { faces, ..Default::default() }
 }
 
-// Skin once into the neutral skeleton. Animated palettes and shape morphs come later.
+// Keep bind-space data shared between wearers. The GPU applies each wearer's palette.
 pub fn imported(faces: Vec<MeshFace>, skin: Option<SkinInfo>) -> Model {
-    let palette: Vec<_> = skin.as_ref().map(|s| s.joint_names.iter().enumerate().map(|(i,name)| {
-        joint(name).unwrap_or(Mat4::IDENTITY) * s.bind_pose(i).unwrap_or(s.bind_shape)
+    let rig=&crate::motion::RIG;
+    let bind:Vec<_>=skin.as_ref().map(|s|s.joint_names.iter().take(256).enumerate().map(|(i,name)| {
+        (*rig.names.get(name).unwrap_or(&rig.pelvis),s.bind_pose(i).unwrap_or(s.bind_shape))
     }).collect()).unwrap_or_default();
-    let mut rigged = false;
-    let faces = faces.into_iter().map(|mut f| {
-        if !palette.is_empty() && !f.weights.is_empty() {
-            rigged = true;
-            for (i, (js, ws)) in f.joints.iter().zip(&f.weights).enumerate() {
-                let Some(p) = f.positions.get_mut(i) else { break };
-                let n = f.normals.get(i).copied().unwrap_or([0.,0.,1.]);
-                let (mut point,mut normal,mut weight) = (Vec3::ZERO,Vec3::ZERO,0.);
-                for (j,w) in js.iter().zip(ws) {
-                    if *w <= 0. { continue; }
-                    if let Some(m) = palette.get(*j as usize) {
-                        point += m.transform_point3(Vec3::from_array(*p)) * *w;
-                        normal += m.transform_vector3(Vec3::from_array(n)) * *w;
-                        weight += *w;
-                    }
-                }
-                if weight > 0. && point.is_finite() {
-                    *p = (point / weight).to_array();
-                    if let Some(n) = f.normals.get_mut(i) { *n = normal.normalize_or_zero().to_array(); }
-                }
+    let mut rigged=false;
+    let faces=faces.into_iter().map(|f| {
+        let mut skin=Vec::new();
+        if !bind.is_empty() && !f.weights.is_empty() {
+            rigged=true;
+            for (j,w) in f.joints.iter().zip(&f.weights) {
+                skin.push(pack(j.map(|index|if (index as usize)<bind.len(){index}else{0}),*w));
             }
         }
-        Face { points: f.positions, uvs: f.uvs, normals: f.normals, indices: f.indices }
+        Face {skin,points:f.positions,uvs:f.uvs,normals:f.normals,indices:f.indices}
     }).collect();
-    Model { faces, rigged }
+    Model {faces,rigged,bind:std::sync::Arc::new(bind)}
 }
 
 #[test]

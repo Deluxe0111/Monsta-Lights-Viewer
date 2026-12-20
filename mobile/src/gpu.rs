@@ -12,6 +12,8 @@ pub struct Gpu {
     depth: Option<w::TextureView>,
     pipeline: w::RenderPipeline,
     camera: w::Buffer,
+    bones:w::Buffer,
+    pub motion:crate::motion::Frame,
     group: w::BindGroup,
     textures: w::Texture,
     uploaded: Vec<std::sync::Weak<Pixels>>,
@@ -35,17 +37,17 @@ impl Gpu {
         }).await.ok_or("No Vulkan surface adapter")?;
         let config = surface.get_default_config(&adapter, 1, 1).ok_or("No surface format")?;
         let (device, queue) = adapter.request_device(&w::DeviceDescriptor {
-            required_limits: w::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+            required_limits: w::Limits {max_storage_buffers_per_shader_stage:1,..w::Limits::downlevel_defaults().using_resolution(adapter.limits())},
             ..Default::default()
         }, None).await?;
-        let (pipeline,camera,textures,group) = colour_pass(&device,config.format);
+        let (pipeline,camera,textures,group,bones) = colour_pass(&device,config.format);
         let mesh = plaza();
         let vertices = device.create_buffer_init(&w::util::BufferInitDescriptor {
             label: Some("Plaza"), contents: bytemuck::cast_slice(&mesh), usage: w::BufferUsages::VERTEX | w::BufferUsages::COPY_DST,
         });
         let instances=instance_buffer(&device,1);
         Ok(Self { instances,
-            surface, device, queue, config, depth: None, pipeline, camera,
+            surface, device, queue, config, depth: None, pipeline, camera, bones, motion:Default::default(),
             group, textures, uploaded:vec![std::sync::Weak::new();LAYERS], vertices, indices: None, indexed: None, count: mesh.len() as u32,
         })
     }
@@ -66,6 +68,7 @@ impl Gpu {
             *last=Arc::downgrade(p);
         }
         self.replace(&scene.points);
+        self.motion=scene.motion.clone();
         self.indexed = Some(scene.draws.clone());
         if scene.indices.is_empty() { return; }
         let transforms:&[u8]=bytemuck::cast_slice(&scene.instances);
@@ -84,6 +87,7 @@ impl Gpu {
     }
 
     pub fn replace(&mut self, data: &[Vertex]) {
+        self.motion=Default::default();
         self.indexed = None;
         self.count = data.len() as u32;
         if data.is_empty() { return; }
@@ -116,6 +120,10 @@ impl Gpu {
         let Some(depth) = &self.depth else { return Ok(()) };
         let frame = self.surface.get_current_texture()?;
         let view = frame.texture.create_view(&Default::default());
+        if self.indexed.is_some() {
+            let data=self.motion.matrices(std::time::Instant::now());
+            self.queue.write_buffer(&self.bones,0,bytemuck::cast_slice(&data));
+        }
         self.queue.write_buffer(&self.camera, 0, bytemuck::cast_slice(&matrix.to_cols_array()));
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
@@ -168,7 +176,7 @@ fn instance_buffer(device:&w::Device,n:usize)->w::Buffer {
     })
 }
 
-fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,w::Buffer,w::Texture,w::BindGroup) {
+fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,w::Buffer,w::Texture,w::BindGroup,w::Buffer) {
         let shader = device.create_shader_module(w::include_wgsl!("plaza.wgsl"));
         let pipeline = device.create_render_pipeline(&w::RenderPipelineDescriptor {
             label: Some("Mobile base colour"), layout: None,
@@ -177,7 +185,7 @@ fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,
                 buffers: &[w::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Vertex>() as u64,
                     step_mode: w::VertexStepMode::Vertex,
-                    attributes: &w::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4],
+                    attributes: &w::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 9 => Uint32x2],
                 },w::VertexBufferLayout {
                     array_stride:std::mem::size_of::<crate::world::Instance>() as u64,
                     step_mode:w::VertexStepMode::Instance,
@@ -215,13 +223,18 @@ fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,
             mag_filter:w::FilterMode::Linear,min_filter:w::FilterMode::Linear,mipmap_filter:w::FilterMode::Linear,
             ..Default::default()
         });
+        let bones=device.create_buffer(&w::BufferDescriptor {
+            label:Some("Avatar joint palettes"),size:(crate::motion::MAX_MATRICES*64) as u64,
+            usage:w::BufferUsages::STORAGE|w::BufferUsages::COPY_DST,mapped_at_creation:false,
+        });
         let group = device.create_bind_group(&w::BindGroupDescriptor {
             label: None, layout: &pipeline.get_bind_group_layout(0),
             entries: &[w::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() },
                 w::BindGroupEntry { binding:1,resource:w::BindingResource::TextureView(&view) },
-                w::BindGroupEntry { binding:2,resource:w::BindingResource::Sampler(&sampler) }],
+                w::BindGroupEntry { binding:2,resource:w::BindingResource::Sampler(&sampler) },
+                w::BindGroupEntry { binding:3,resource:bones.as_entire_binding() }],
         });
-        (pipeline,camera,textures,group)
+        (pipeline,camera,textures,group,bones)
 }
 
 // Exercise the same vertex format, texture array, bind group and shader as
@@ -233,10 +246,11 @@ fn textured_triangle_readback() {
     let adapter=pollster::block_on(instance.request_adapter(&w::RequestAdapterOptions::default()))
         .expect("Vulkan adapter (install mesa-vulkan-drivers for headless tests)");
     let (device,queue)=pollster::block_on(adapter.request_device(&w::DeviceDescriptor {
-        required_limits:w::Limits::downlevel_defaults().using_resolution(adapter.limits()),..Default::default()
+        required_limits:w::Limits {max_storage_buffers_per_shader_stage:1,..w::Limits::downlevel_defaults().using_resolution(adapter.limits())},..Default::default()
     },None)).unwrap();
     let format=w::TextureFormat::Rgba8UnormSrgb;
-    let (pipeline,camera,textures,group)=colour_pass(&device,format);
+    let (pipeline,camera,textures,group,bones)=colour_pass(&device,format);
+    queue.write_buffer(&bones,64,bytemuck::cast_slice(&glam::Mat4::from_translation(glam::Vec3::X*1.5).to_cols_array()));
     queue.write_buffer(&camera,0,bytemuck::cast_slice(&glam::Mat4::IDENTITY.to_cols_array()));
     let expected=[22u8,177,95,255];
     queue.write_texture(w::TexelCopyTextureInfo {
@@ -247,12 +261,15 @@ fn textured_triangle_readback() {
     let vertices=[[-1.,-1.,0.6],[3.,-1.,0.6],[-1.,3.,0.6]].map(|position| Vertex {
         position,colour:[1.;3],surface:[0.5,0.5,3.,0.25],
     });
+    let mut skinned=vertices.clone();
+    for v in &mut skinned {v.surface=[0.5,0.5,0.,f32::from_bits(255)];}
+    let vertices=[vertices,skinned].concat();
     let buffer=device.create_buffer_init(&w::util::BufferInitDescriptor {
         label:None,contents:bytemuck::cast_slice(&vertices),usage:w::BufferUsages::VERTEX,
     });
     let instances=instance_buffer(&device,2);
-    let live:crate::world::Instance=[[1.5,0.,0.,2.],[0.,0.,0.,1.],[1.,1.,1.,3.],[1.,1.,1.,0.25],
-        [1.,0.,0.,0.],[0.,1.,0.,0.]];
+    let live:crate::world::Instance=[[0.,0.,0.,2.],[0.,0.,0.,1.],[1.,1.,1.,3.],[1.,1.,1.,0.25],
+        [1.,0.,0.,1.],[0.,1.,0.,0.]];
     queue.write_buffer(&instances,0,bytemuck::cast_slice(&[crate::world::Instance::default(),live]));
     let size=w::Extent3d{width:4,height:4,depth_or_array_layers:1};
     let image=|format,usage| device.create_texture(&w::TextureDescriptor {
@@ -283,7 +300,7 @@ fn textured_triangle_readback() {
         pass.set_scissor_rect(0,0,2,4);
         pass.draw(0..3,0..1);
         pass.set_scissor_rect(2,0,2,4);
-        pass.draw(0..3,1..2);
+        pass.draw(3..6,1..2);
     }
     encoder.copy_texture_to_buffer(target.as_image_copy(),w::TexelCopyBufferInfo {
         buffer:&output,layout:w::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(256),rows_per_image:Some(4)},

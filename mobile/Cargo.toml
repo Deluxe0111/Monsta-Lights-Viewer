@@ -1,6 +1,6 @@
 [package]
 name = "monsta-mobile"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
@@ -13,6 +13,8 @@ name = "monsta"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+aurora-llsd = { path = "../crates/aurora-llsd" }
+log = "0.4"
 aurora-assets = { path = "../crates/aurora-assets" }
 uuid = "1.27.0"
 aurora-net = { path = "../crates/aurora-net" }
@@ -27,7 +29,6 @@ winit = { version = "0.30.12", default-features = false, features = ["android-na
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
-log = "0.4"
 
 [profile.dev]
 debug = 0

@@ -143,7 +143,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 let mut c = controls(origin, input);
                 c.camera_center = origin + crate::controls::eye_offset(c.camera_at, first);
                 net.set_controls(c);
-                dirty |= world.stream.poll(&net,&mut world.images) || input.1 != last_yaw || frame.elapsed() >= Duration::from_secs(2);
+                dirty |= world.stream.poll(&net,&mut world.images,&mut world.motions) || input.1 != last_yaw || frame.elapsed() >= Duration::from_secs(2);
                 if dirty && frame.elapsed() >= Duration::from_millis(125) {
                     let batch = world.build(&net,origin,local,input.1);
                     last_yaw = input.1;
@@ -251,7 +251,13 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
             NetEvent::InventoryItems(items) => {
                 if let Some(r)=&mut outfit { for i in items { r.receive(i); } }
             }
+            NetEvent::AvatarAnimations {avatar,anims,..} => {
+                world.motions.update(avatar,anims);
+                dirty=true;
+            }
             NetEvent::Appearance(a) => {
+                world.motions.appearance(a.avatar_id,&a.visual_params);
+                dirty=true;
                 if let Some(r)=outfit.as_mut().filter(|r|r.agent==a.avatar_id) {
                     r.seen_version=r.seen_version.max(a.cof_version);
                     r.expected=a.attachments.iter().map(|x|x.0).collect();

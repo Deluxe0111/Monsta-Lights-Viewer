@@ -1,0 +1,273 @@
+//! Per-avatar appearance and simulator motion state. Only palettes change between draws.
+use crate::{model::{self,Bindings,Model},shape::{self,Shape,PARAMS}};
+use aurora_assets::Animation;
+use aurora_net::{NetClient,FetchRequest,FetchResult,Lane,fetch::ByteRange};
+use glam::{Mat4,Quat,Vec3};
+use std::{collections::HashMap,sync::{Arc,LazyLock},time::Instant};
+use uuid::Uuid;
+
+pub const MAX_MATRICES:usize=65536;
+pub const START:u64=1<<62;
+pub struct Rig {
+    pub names:HashMap<String,usize>,
+    pub local_pos:Vec<Vec3>,
+    pub scale:Vec<Vec3>,
+    pub pelvis:usize,
+    rot:Vec<Quat>,
+}
+impl Rig {pub fn len(&self)->usize {self.scale.len()}}
+pub static RIG:LazyLock<Rig>=LazyLock::new(||{
+    let sk=model::skeleton();
+    let mut names=HashMap::new();
+    for (i,j) in sk.joints.iter().enumerate() {
+        names.insert(j.name.clone(),i);
+        for a in &j.aliases {names.entry(a.clone()).or_insert(i);}
+    }
+    Rig {names,pelvis:sk.find("mPelvis").unwrap(),
+        local_pos:sk.joints.iter().map(|j|j.pos).collect(),
+        scale:sk.joints.iter().map(|j|j.scale).collect(),
+        rot:sk.joints.iter().map(|j|aurora_assets::skeleton::maya_q_xyz(j.rot_euler_deg)).collect()}
+});
+
+pub const ANIM_WALK: Uuid = uuid::uuid!("6ed24bd8-91aa-4b12-ccc7-c97c857ab4e0");
+pub const ANIM_RUN: Uuid = uuid::uuid!("05ddbff8-aaa9-92a1-2b74-8fe77a29b445");
+pub(crate) fn walk_run_asset(id: Uuid, male: bool) -> Uuid {
+
+    match (id, male) {
+        (ANIM_WALK, true) => uuid::uuid!("33339176-7ddc-9397-94a4-bf3403cbc8f5"),
+        (ANIM_WALK, false) => uuid::uuid!("d60c41d2-7c24-7074-d3fa-6101cea22a51"),
+        (ANIM_RUN, true) => uuid::uuid!("1ab1b236-cd08-21e6-0cbc-0d923fc6eca2"),
+        (ANIM_RUN, false) => uuid::uuid!("85995026-eade-5d78-d364-94a64512cb66"),
+        _ => id,
+    }
+}
+
+// The reference viewer's static asset cache supplies these native clips.
+// Embed the same files so default locomotion needs no asset-server request.
+const GAITS: [(Uuid, &[u8]); 4] = [
+    (
+        uuid::uuid!("33339176-7ddc-9397-94a4-bf3403cbc8f5"),
+        include_bytes!("../../crates/aurora-viewer/assets/animations/locomotion/33339176-7ddc-9397-94a4-bf3403cbc8f5.animatn"),
+    ),
+    (
+        uuid::uuid!("d60c41d2-7c24-7074-d3fa-6101cea22a51"),
+        include_bytes!("../../crates/aurora-viewer/assets/animations/locomotion/d60c41d2-7c24-7074-d3fa-6101cea22a51.animatn"),
+    ),
+    (
+        uuid::uuid!("1ab1b236-cd08-21e6-0cbc-0d923fc6eca2"),
+        include_bytes!("../../crates/aurora-viewer/assets/animations/locomotion/1ab1b236-cd08-21e6-0cbc-0d923fc6eca2.animatn"),
+    ),
+    (
+        uuid::uuid!("85995026-eade-5d78-d364-94a64512cb66"),
+        include_bytes!("../../crates/aurora-viewer/assets/animations/locomotion/85995026-eade-5d78-d364-94a64512cb66.animatn"),
+    ),
+];
+
+
+static LOCOMOTION:LazyLock<HashMap<Uuid,Arc<Animation>>>=LazyLock::new(||
+    GAITS.iter().filter_map(|(id,b)|Some((*id,Arc::new(aurora_assets::parse_animation(b).ok()?)))).collect());
+
+#[derive(Default)]
+pub struct Motions {
+    values:HashMap<Uuid,Vec<u8>>,
+    bodies:HashMap<Uuid,(Arc<Shape>,Arc<Model>)>,
+    playing:HashMap<Uuid,Vec<(Uuid,i32,Instant)>>,
+    travel:HashMap<Uuid,(Vec3,Instant,Instant)>,
+    pending:HashMap<u64,Uuid>,
+    assets:HashMap<Uuid,Arc<Animation>>,
+    failed:HashMap<Uuid,Instant>,
+    serial:u64,
+}
+
+#[derive(Clone)]
+struct Actor {
+    shape:Arc<Shape>,
+    clips:Vec<(Instant,Arc<Animation>)>,
+}
+
+impl Motions {
+    pub fn clear(&mut self,net:&NetClient) {
+        for k in self.pending.keys() {net.fetcher.cancel(*k);}
+        *self=Self{serial:self.serial,..Default::default()};
+    }
+    pub fn appearance(&mut self,id:Uuid,bytes:&[u8]) {
+        if bytes.is_empty() || self.values.get(&id).is_some_and(|v|v==bytes) {return;}
+        if self.values.len()>=512 {self.values.clear(); self.bodies.clear();}
+        self.values.insert(id,bytes.to_vec());
+        self.bodies.remove(&id);
+    }
+    pub fn update(&mut self,id:Uuid,list:Vec<(Uuid,i32)>) {
+        if self.playing.len()>=512 {self.playing.clear();}
+        let old=self.playing.entry(id).or_default();
+        let now=Instant::now();
+        *old=list.into_iter().take(32).map(|(clip,seq)|{
+            let start=old.iter().find(|t|t.0==clip && t.1==seq).map_or(now,|t|t.2);
+            (clip,seq,start)
+        }).collect();
+    }
+    pub fn accept(&mut self,r:FetchResult) {
+        let Some(id)=self.pending.remove(&r.key) else {return};
+        if let Ok(bytes)=r.data && matches!(r.status,200|206) && r.offset==0 && bytes.len()<=2*1024*1024
+            && let Ok(a)=aurora_assets::parse_animation(&bytes) {
+            if self.assets.len()>=128 {self.assets.clear();}
+            self.assets.insert(id,Arc::new(a));
+        } else {self.failed.insert(id,Instant::now());}
+    }
+    fn clip(&mut self,net:&NetClient,base:Option<&str>,id:Uuid)->Option<Arc<Animation>> {
+        if let Some(a)=LOCOMOTION.get(&id).or_else(||self.assets.get(&id)) {return Some(a.clone());}
+        let base=base?;
+        if id.is_nil() || self.pending.len()>=4 || self.pending.values().any(|k|*k==id)
+            || self.failed.get(&id).is_some_and(|t|t.elapsed().as_secs()<60) {return None;}
+        self.serial+=1;
+        let key=START+self.serial;
+        let join=if base.contains('?') {"&"} else if base.ends_with('/') {"?"} else {"/?"};
+        net.fetcher.request(FetchRequest {key,url:format!("{base}{join}animatn_id={id}"),
+            range:Some(ByteRange{start:0,end:Some(2*1024*1024-1)}),priority:3.,lane:Lane::Bulk,accept:"*/*"});
+        self.pending.insert(key,id);
+        None
+    }
+    pub fn actor(&mut self,net:&NetClient,base:Option<&str>,id:Uuid,p:Vec3,seated:bool,frame:&mut Frame)->(usize,Arc<Model>) {
+        if self.bodies.len()>=48 && !self.bodies.contains_key(&id) {self.bodies.clear();self.travel.clear();}
+        let bytes=self.values.get(&id).map_or(&[][..],Vec::as_slice);
+        let (shape,body)=self.bodies.entry(id).or_insert_with(||
+            (Arc::new(PARAMS.shape(bytes,&RIG)),Arc::new(model::body(bytes)))).clone();
+        let now=Instant::now();
+        let (prev,last,since)=self.travel.entry(id).or_insert((p,now,now));
+        let step=(p-*prev).truncate().length();
+        if step>0.015 && step<4. {
+            if last.elapsed().as_millis()>350 {*since=now;}
+            *last=now; *prev=p;
+        }
+        let walking=!seated && *since!=*last && last.elapsed().as_millis()<350;
+        let start=*since;
+        let mut list=self.playing.get(&id).cloned().unwrap_or_default();
+        if walking && !list.iter().any(|t|matches!(t.0,ANIM_WALK|ANIM_RUN)) {
+            list.insert(0,(ANIM_WALK,0,start));
+        }
+        let clips=list.into_iter().filter_map(|(clip,_,start)|{
+            let a=self.clip(net,base,walk_run_asset(clip,shape.male))?;
+            Some((start,a))
+        }).collect();
+        let index=frame.actors.len();
+        frame.actors.push(Actor{shape,clips});
+        (index,body)
+    }
+}
+
+impl Actor {
+    fn pose(&self,now:Instant)->Vec<Mat4> {
+        let sk=model::skeleton();
+        let rig=&*RIG;
+        let mut rot=rig.rot.clone();
+        let mut pos=self.shape.local_pos.clone();
+        let scale=&self.shape.scale;
+        let mut priorities=vec![(i32::MIN,i32::MIN);rig.len()];
+        for (name,angle) in [("mShoulderLeft",-1.23),("mShoulderRight",1.23)] {
+            if let Some(&i)=rig.names.get(name) {rot[i]=Quat::from_rotation_x(angle)*rot[i];}
+        }
+        for (start,clip) in &self.clips {
+            let elapsed=now.saturating_duration_since(*start).as_secs_f64();
+            if !clip.looping && elapsed>clip.duration as f64 {continue;}
+            let weight=clip.weight(elapsed).clamp(0.,1.);
+            let t=clip.local_time(elapsed) as f32;
+            for motion in &clip.joints {
+                let Some(&j)=rig.names.get(&motion.joint_name) else {continue};
+                let prio=if motion.priority<0 {clip.base_priority} else {motion.priority};
+                if prio>=priorities[j].0 && let Some(q)=motion.rotation_at_loop(t,clip.loop_range())
+                    && q.is_finite() && q.length_squared()>0.5 {
+                    rot[j]=rot[j].slerp(q.normalize(),weight);
+                    priorities[j].0=prio;
+                }
+                if prio>=priorities[j].1 && let Some(p)=motion.position_at_loop(t,clip.loop_range())
+                    && p.is_finite() {
+                    let target=if j==rig.pelvis {rig.local_pos[j]+p} else {p};
+                    pos[j]=pos[j].lerp(target,weight);
+                    priorities[j].1=prio;
+                }
+            }
+        }
+        let (foot,height)=shape::body_size(rig,&self.shape.local_pos,scale);
+        let dz=foot-height*0.5+self.shape.hover;
+        let mut matrices=Vec::with_capacity(rig.len());
+        for (i,j) in sk.joints.iter().enumerate() {
+            if let Some(parent)=j.parent {
+                pos[i]=pos[parent]+rot[parent]*(pos[i]*scale[parent]);
+                rot[i]=(rot[parent]*rot[i]).normalize();
+            } else {
+                pos[i]+=Vec3::Z*dz-rig.local_pos[rig.pelvis];
+            }
+            matrices.push(Mat4::from_scale_rotation_translation(scale[i],rot[i],pos[i]));
+        }
+        matrices
+    }
+}
+
+#[derive(Clone,Default)]
+pub struct Frame {
+    actors:Vec<Actor>,
+    bindings:Vec<(usize,Bindings,Mat4)>,
+    count:usize,
+}
+impl Frame {
+    pub fn moving(&self)->bool {
+        self.actors.iter().any(|a|a.clips.iter().any(|(start,c)|c.looping || start.elapsed().as_secs_f32()<=c.duration))
+    }
+    pub fn bind(&mut self,actor:usize,bind:Bindings,root:Mat4)->f32 {
+        if bind.is_empty() || self.count+bind.len()>=MAX_MATRICES {return 0.;}
+        let first=self.count+1;
+        self.count+=bind.len();
+        self.bindings.push((actor,bind,root));
+        first as f32
+    }
+    pub fn matrices(&self,now:Instant)->Vec<[f32;16]> {
+        let poses:Vec<_>=self.actors.iter().map(|a|a.pose(now)).collect();
+        let mut data=Vec::with_capacity(self.count+1);
+        data.push(Mat4::IDENTITY.to_cols_array());
+        for (actor,bind,root) in &self.bindings {
+            for &(bone,inverse) in bind.iter() {
+                let m=*root*poses[*actor][bone]*inverse;
+                data.push(if m.is_finite(){m}else{Mat4::IDENTITY}.to_cols_array());
+            }
+        }
+        data
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shape_values_move_vertices_and_fitted_bones() {
+        assert!(RIG.len()<=256);
+        let low=vec![0;256];
+        let high=vec![255;256];
+        let a=PARAMS.shape(&low,&RIG);
+        let b=PARAMS.shape(&high,&RIG);
+        assert_ne!(a.scale,b.scale);
+        assert_ne!(a.male,b.male);
+        let head=&model::body(&low).faces[0];
+        let other=&model::body(&high).faces[0];
+        assert_ne!(head.points,other.points);
+        assert_eq!(head.skin.len(),head.points.len());
+    }
+
+    #[test]
+    fn walking_changes_the_pose_and_repeated_events_preserve_phase() {
+        assert_eq!(LOCOMOTION.len(),4);
+        let mut motions=Motions::default();
+        let id=Uuid::from_u128(123);
+        motions.update(id,vec![(ANIM_WALK,7)]);
+        let start=motions.playing[&id][0].2;
+        motions.update(id,vec![(ANIM_WALK,7)]);
+        assert_eq!(motions.playing[&id][0].2,start);
+        let shape=Arc::new(PARAMS.shape(&[],&RIG));
+        let clip=LOCOMOTION[&walk_run_asset(ANIM_WALK,shape.male)].clone();
+        let actor=Actor{shape,clips:vec![(start,clip)]};
+        let a=actor.pose(start+std::time::Duration::from_millis(500));
+        let b=actor.pose(start+std::time::Duration::from_millis(730));
+        assert!(a.iter().chain(&b).all(|m|m.is_finite()));
+        assert_ne!(a[RIG.names["mKneeLeft"]],b[RIG.names["mKneeLeft"]]);
+        motions.update(id,vec![]);
+        assert!(motions.playing[&id].is_empty());
+    }
+}

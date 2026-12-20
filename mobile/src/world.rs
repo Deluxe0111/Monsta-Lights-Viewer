@@ -5,7 +5,7 @@ use uuid::Uuid;
 use crate::{model::{self, Model}, scene::Vertex, stream::Stream};
 use aurora_net::{NetClient,objects::ObjectUpdate};
 use aurora_prim::{VolumeParams,TextureEntry,params::LL_PCODE_VOLUME};
-use glam::{Vec3,Quat};
+use glam::{Vec3,Quat,Mat4};
 use std::{collections::HashMap,sync::Arc};
 
 pub struct Node {
@@ -45,6 +45,7 @@ type Key = (bool,Uuid,usize,usize);
 
 #[derive(Default)]
 pub struct Batch {
+    pub motion:crate::motion::Frame,
     pub used: Used,
     pub cached: usize,
     pub points: Vec<Vertex>,
@@ -88,6 +89,7 @@ struct Surface<'a> {
     bakes: Option<&'a TextureEntry>,
     overrides: Option<&'a HashMap<u8,PbrOverride>>,
     body: bool,
+    palette:f32,
     own:bool,
     geometry:(Uuid,usize),
 }
@@ -119,7 +121,7 @@ impl Batch {
             let instance=[
                 pose.p.extend(if paint.fullbright {2.} else {1.}).to_array(),
                 pose.q.to_array(), scale.extend(layer).to_array(), colour.extend(cutoff).to_array(),
-                [a[0]-u,b[0]-u,u,0.],[a[1]-v,b[1]-v,v,0.],
+                [a[0]-u,b[0]-u,u,look.palette],[a[1]-v,b[1]-v,v,0.],
             ];
             let group=self.groups.entry(key).or_insert_with(|| {
                 budget.0-=f.points.len();
@@ -129,7 +131,8 @@ impl Batch {
                 for (j,p) in f.points.iter().enumerate() {
                     let [u,v]=f.uvs.get(j).copied().unwrap_or_default();
                     self.points.push(Vertex {position:*p,colour:f.normals.get(j).copied().unwrap_or([0.,0.,1.]),
-                        surface:[u,v,0.,0.]});
+                        surface:{let [joints,weights]=f.skin.get(j).copied().unwrap_or_default();
+                            [u,v,f32::from_bits(joints),f32::from_bits(weights)]}});
                 }
                 for tri in f.indices.chunks_exact(3) {
                     if tri.iter().all(|i| (*i as usize)<f.points.len()) {
@@ -163,6 +166,7 @@ impl Batch {
 
 #[derive(Default)]
 pub struct World {
+    pub motions:crate::motion::Motions,
     pub nodes: HashMap<u32,Node>,
     pub stream: Stream,
     pub images: Images,
@@ -173,6 +177,7 @@ pub struct World {
 
 impl World {
     pub fn clear(&mut self,net:&NetClient) {
+        self.motions.clear(net);
         self.nodes.clear();
         self.stream.clear(net);
         self.images.clear(net);
@@ -215,8 +220,14 @@ impl World {
         if let Some(id)=local {
             if let Some(te)=bakes(id) { self.images.register(self.nodes[&id].id,te); }
         }
-        let own = Surface {node:None,bakes:local.and_then(bakes),overrides:None,body:true,own:true,geometry:(Uuid::nil(),0)};
-        out.draw(net,&mut self.images,&model::BODY,own_pose,Vec3::ONE,&own,&mut mine);
+        let mut actors=HashMap::new();
+        let me=local.and_then(|id|self.nodes.get(&id));
+        let (actor,base)=self.motions.actor(net,self.images.base.as_deref(),me.map_or(Uuid::nil(),|n|n.id),
+            origin,me.is_some_and(|n|n.parent!=0),&mut out.motion);
+        if let Some(id)=local {actors.insert(id,actor);}
+        let palette=out.motion.bind(actor,base.bind.clone(),Mat4::IDENTITY);
+        let own = Surface {palette,node:None,bakes:local.and_then(bakes),overrides:None,body:true,own:true,geometry:(Uuid::nil(),0)};
+        out.draw(net,&mut self.images,&base,own_pose,Vec3::ONE,&own,&mut mine);
         let mut generated = 0;
         for (priority,_,id,mut pose,owner) in queue.into_iter().take(12000) {
             let n = &self.nodes[&id];
@@ -226,8 +237,11 @@ impl World {
                     out.avatars+=1;
                     if out.avatars<=24 {
                         if let Some(te)=bakes(id) { self.images.register(n.id,te); }
-                        let other=Surface {node:None,bakes:bakes(id),overrides:None,body:true,own:false,geometry:(Uuid::nil(),0)};
-                        out.draw(net,&mut self.images,&model::BODY,pose,Vec3::ONE,&other,&mut others);
+                        let (actor,base)=self.motions.actor(net,self.images.base.as_deref(),n.id,pose.p+origin,n.parent!=0,&mut out.motion);
+                        actors.insert(id,actor);
+                        let palette=out.motion.bind(actor,base.bind.clone(),Mat4::IDENTITY);
+                        let other=Surface {palette,node:None,bakes:bakes(id),overrides:None,body:true,own:false,geometry:(Uuid::nil(),actor)};
+                        out.draw(net,&mut self.images,&base,pose,Vec3::ONE,&other,&mut others);
                         visible.push(id);
                     }
                 }
@@ -235,7 +249,24 @@ impl World {
             }
             if matches!(priority,2|4) && !owner.is_some_and(|(a,_)|visible.contains(&a)) { continue; }
             let budget=match priority {0=>&mut mine,2|4=>&mut others,_=>&mut room};
+            // A rigid linkset follows its attachment root. Compose the animated
+            // joint delta in scene space, retaining the object's local offsets.
+            let rigid=|frame:&mut crate::motion::Frame|->Option<f32>{
+                let (a,avatar)=owner?;
+                let actor=*actors.get(&a)?;
+                let mut root=n;
+                while root.parent!=a {root=self.nodes.get(&root.parent)?;}
+                let bone=model::anchor_bone(root.point)?;
+                let sk=model::skeleton();
+                let pelvis=sk.joints[crate::motion::RIG.pelvis].world_position();
+                let old=Mat4::from_rotation_translation(avatar.q,avatar.p-origin)
+                    *Mat4::from_translation(-pelvis)*model::rest_pose(sk,bone)*sk.joints[bone].world;
+                let target=if priority==0 {own_pose} else {Pose {p:avatar.p-origin,q:avatar.q}};
+                Some(-frame.bind(actor,Arc::new(vec![(bone,old.inverse())]),
+                    Mat4::from_rotation_translation(target.q,target.p)))
+            };
             let mut look=Surface {
+                palette:0.,
                 node:Some(n),bakes:owner.and_then(|(a,_)|bakes(a)),
                 overrides:self.overrides.get(&id),body:false,own:priority==0,
                 geometry:(Uuid::nil(),0),
@@ -250,11 +281,14 @@ impl World {
                 look.geometry.1=level as usize;
                 out.cached+=1;
                 let drawn=if m.rigged && owner.is_some() {
-                    let (_,mut anchor) = owner.unwrap_or_default();
+                    let (a,mut anchor) = owner.unwrap_or_default();
+                    let Some(&actor)=actors.get(&a) else {continue};
+                    look.palette=out.motion.bind(actor,m.bind.clone(),Mat4::IDENTITY);
                     anchor.p-=origin;
                     if priority==0 { anchor = own_pose; }
                     out.draw(net,&mut self.images,m,anchor,Vec3::ONE,&look,budget)
                 } else {
+                    look.palette=rigid(&mut out.motion).unwrap_or_default();
                     out.draw(net,&mut self.images,m,pose,n.size,&look,budget)
                 };
                 if drawn { out.loaded+=1; }
@@ -266,6 +300,7 @@ impl World {
                     self.prims.push((n.volume,lod,model::prim(&n.volume,lod)));
                     self.prims.len()-1
                 };
+                look.palette=rigid(&mut out.motion).unwrap_or_default();
                 look.geometry.1=index+1;
                 out.draw(net,&mut self.images,&self.prims[index].2,pose,n.size,&look,budget);
             }

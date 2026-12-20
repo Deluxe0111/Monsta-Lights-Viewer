@@ -2,6 +2,8 @@
 @group(0) @binding(1) var textures: texture_2d_array<f32>;
 @group(0) @binding(2) var filtering: sampler;
 
+@group(0) @binding(3) var<storage,read> bones: array<mat4x4<f32>>;
+
 struct Varying {
     @builtin(position) clip: vec4<f32>,
     @location(0) colour: vec3<f32>,
@@ -15,9 +17,10 @@ fn rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
 }
 
 @vertex fn vs(@location(0) position: vec3<f32>, @location(1) colour: vec3<f32>,
-              @location(2) surface: vec4<f32>, @location(3) offset: vec4<f32>,
+              @location(2) uv0: vec2<f32>, @location(9) packed: vec2<u32>, @location(3) offset: vec4<f32>,
               @location(4) q: vec4<f32>, @location(5) scale: vec4<f32>,
               @location(6) tint: vec4<f32>, @location(7) u: vec4<f32>, @location(8) v: vec4<f32>) -> Varying {
+    let surface = vec4<f32>(uv0,bitcast<vec2<f32>>(packed));
     var out: Varying;
     out.clip = view_projection * vec4<f32>(position, 1.0);
     out.colour = colour;
@@ -25,9 +28,26 @@ fn rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
     out.layer = i32(surface.z);
     out.cutoff = surface.w;
     if offset.w > 0.0 {
-        let world = offset.xyz + rotate(q,position * scale.xyz);
+        var p = position;
+        var local_n = colour;
+        if u.w > 0.0 && packed.y != 0u {
+            let shifts = vec4<u32>(0u,8u,16u,24u);
+            let indices = ((vec4<u32>(packed.x) >> shifts) & vec4<u32>(255u)) + vec4<u32>(u32(u.w));
+            let w = unpack4x8unorm(packed.y);
+            let weights = w / max(dot(w,vec4<f32>(1.0)),0.00001);
+            let m = bones[indices.x]*weights.x + bones[indices.y]*weights.y
+                  + bones[indices.z]*weights.z + bones[indices.w]*weights.w;
+            p = (m*vec4<f32>(p,1.0)).xyz;
+            local_n = (m*vec4<f32>(local_n,0.0)).xyz;
+        }
+        var world = offset.xyz + rotate(q,p * scale.xyz);
+        var normal = rotate(q,local_n / scale.xyz);
+        if u.w < 0.0 {
+            let rigid = bones[u32(-u.w)];
+            world = (rigid*vec4<f32>(world,1.0)).xyz;
+            normal = (rigid*vec4<f32>(normal,0.0)).xyz;
+        }
         out.clip = view_projection * vec4<f32>(world,1.0);
-        let normal = rotate(q,colour / scale.xyz);
         let n = normal * inverseSqrt(max(dot(normal,normal),0.0000000001));
         let light = 0.48 + 0.43 * max(dot(n,vec3<f32>(-0.45,-0.6,0.66)),0.0) + 0.09*n.z;
         out.colour = tint.rgb * select(light,1.0,offset.w > 1.5);

@@ -1,3 +1,5 @@
+mod shape;
+mod motion;
 mod outfit;
 mod surface;
 mod model;
@@ -97,7 +99,7 @@ impl ApplicationHandler for Preview {
                 let dt = self.last.replace(now).map_or(0., |t| (now - t).as_secs_f32());
                 let vp = self.camera.advance(dt, size.width as f32 / size.height as f32);
                 match gpu.draw(vp, self.camera.first) {
-                    Ok(()) if self.camera.moving() => window.request_redraw(),
+                    Ok(()) if self.camera.moving() || gpu.motion.moving() => window.request_redraw(),
                     Ok(()) => self.last = None,
                     Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                         gpu.resize(size.width, size.height);

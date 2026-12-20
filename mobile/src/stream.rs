@@ -82,11 +82,12 @@ impl Stream {
         Some((level,model))
     }
 
-    pub fn poll(&mut self, net:&NetClient, images:&mut crate::surface::Images) -> bool {
+    pub fn poll(&mut self, net:&NetClient, images:&mut crate::surface::Images,motions:&mut crate::motion::Motions) -> bool {
         let mut changed = images.drain(net);
         for _ in 0..16 {
             let Ok(r) = net.fetch_results.try_recv() else { break };
             if r.key >= 1<<63 { images.accept(net,r); changed = true; continue; }
+            if r.key>=crate::motion::START {motions.accept(r); changed=true; continue;}
             let Some((id,stage)) = self.waiting.remove(&r.key) else { continue };
             changed = true;
             let ok = match r.data {
