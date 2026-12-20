@@ -24,11 +24,12 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     private Dialog overlay;
     private AlertDialog form;
     private Button action, view;
-    boolean first,stats=true,basic;
-    void basic(boolean value){
-        basic=value;
-        command(7,value?"1":"0");
-        getPreferences(MODE_PRIVATE).edit().putBoolean("basic",value).apply();
+    boolean first,stats=true;
+    Options options;
+    void applyOptions(){
+        stats=options.on(Options.Key.STATS);
+        updateLabel();
+        root.setKeepScreenOn(options.on(Options.Key.AWAKE));
     }
     static native String panel(int page);
     static native boolean command(int kind,String value);
@@ -66,11 +67,6 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         menuButton.setText(R.string.menu);
         bar.setBackgroundColor(split?Color.TRANSPARENT:0xCE10162A);
         bar.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-    }
-    void stats(boolean enabled){
-        stats=enabled;
-        getPreferences(MODE_PRIVATE).edit().putBoolean("stats",stats).apply();
-        updateLabel();
     }
     private void updateLabel(){
         label.setText(stats?statusLabel:statusLabel.split("\\n",2)[0]);
@@ -241,7 +237,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         super.onCreate(saved);
         displays=getSystemService(DisplayManager.class);
         preference=getPreferences(MODE_PRIVATE).getInt("screen",-2);
-        stats=getPreferences(MODE_PRIVATE).getBoolean("stats",true);
+        options=new Options(this,getSharedPreferences("viewer_settings",MODE_PRIVATE),getPreferences(MODE_PRIVATE));
         // A separate window keeps Android controls above NativeActivity's Vulkan surface.
         overlay = new Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen) {
             @Override public void onBackPressed(){
@@ -391,7 +387,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     @Override protected void onResume() {
         super.onResume();
         active=true;
-        basic(getPreferences(MODE_PRIVATE).getBoolean("basic",false));
+        options.apply();
         displays.registerDisplayListener(this,main);
         attachScreen(false);
         getSystemService(InputManager.class).registerInputDeviceListener(this,main);

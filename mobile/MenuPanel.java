@@ -37,7 +37,7 @@ final class MenuPanel extends LinearLayout {
         setClickable(true);
         setPadding(dp(12),dp(6),dp(12),dp(8));
         LinearLayout header=row();
-        back=button(R.string.back_menu,v->open(0));
+        back=button(R.string.back_menu,v->back());
         header.addView(back);
         title=label("",20,INK);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -70,7 +70,7 @@ final class MenuPanel extends LinearLayout {
         open(0);
     }
 
-    void displaysChanged(){if(page==6){rendered=null;tick();}}
+    void displaysChanged(){if(page==6 && section==5 && !confirming){rendered=null;tick();}}
     private void live(){
         liveBar.setVisibility(second && host.online() && page==0?VISIBLE:GONE);
         if(liveBar.getVisibility()==VISIBLE && !host.summary().contentEquals(sessionStatus.getText()))
@@ -140,6 +140,7 @@ final class MenuPanel extends LinearLayout {
         if (page==0 && columns!=(w>=dp(405)?3:2)) post(()->{if(page==0)grid();});
     }
     boolean back() {
+        if(page==6 && (section!=0 || confirming)){settingsPage(confirming?section:0);return true;}
         if(selected!=null) {selected=null;rendered=null;tick();return true;}
         if(page!=0){open(0);return true;}
         host.hideMenu();return true;
@@ -152,6 +153,7 @@ final class MenuPanel extends LinearLayout {
             }
             removeView(footer);footer=null;compose=null;
         }
+        section=0;confirming=false;back.setText(R.string.back_menu);
         page=next;rendered=null;online=host.online();selected=null;selectedName=null;
         live();
         title.setText(TITLES[page]);
@@ -165,6 +167,7 @@ final class MenuPanel extends LinearLayout {
     }
     private void composer() {
         footer=row();compose=new EditText(c);
+        compose.setTextSize(host.options.get(Options.Key.FONT));
         compose.setTextColor(INK);compose.setHintTextColor(MUTED);
         compose.setHint(R.string.say);compose.setSingleLine(true);
         compose.setSaveEnabled(false);
@@ -196,7 +199,7 @@ final class MenuPanel extends LinearLayout {
         rendered=data;content.removeAllViews();
         switch(page) {
             case 1:
-                notice(R.string.range_hint);
+                line(label(c.getString(R.string.range_hint,Math.min(host.options.get(Options.Key.DRAW),host.options.get(Options.Key.PEOPLE_RANGE))),15,MUTED));
                 if(data.isEmpty())notice(R.string.nobody);
                 else for(String entry:data.split("\n")) {
                     String[] pair=entry.split("\t",2);if(pair.length!=2)continue;
@@ -209,13 +212,13 @@ final class MenuPanel extends LinearLayout {
                 if(data.isEmpty())notice(R.string.chat_empty);
                 else for(String entry:data.split("\n")) {
                     String[] pair=entry.split("\t",2);if(pair.length!=2)continue;
-                    TextView message=label("",15,INK);
+                    TextView message=label("",host.options.get(Options.Key.FONT),INK);
                     message.setText(pair[0]+"  ",TextView.BufferType.SPANNABLE);
                     ((android.text.Spannable)message.getText()).setSpan(new android.text.style.ForegroundColorSpan(ACCENT),
                         0,pair[0].length()+1,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     message.append(pair[1]);line(message);
                 }
-                if(bottom)scroll.post(()->{if(page==2)scroll.scrollTo(0,content.getHeight());});
+                if(bottom && host.options.on(Options.Key.AUTOSCROLL))scroll.post(()->{if(page==2)scroll.scrollTo(0,content.getHeight());});
                 break;
             case 3: landmarks(data);break;
             case 4:
@@ -229,22 +232,122 @@ final class MenuPanel extends LinearLayout {
             case 5:
                 line(label(host.statusText(),16,INK));notice(R.string.position);
                 line(label(ViewerActivity.panel(5),22,ACCENT));break;
-            case 6:
-                Switch stats=new Switch(c);
-                stats.setText(R.string.stats_toggle);stats.setTextColor(INK);stats.setMinHeight(dp(48));
-                stats.setChecked(host.stats);
-                stats.setOnCheckedChangeListener((b,on)->host.stats(on));line(stats);
-                Switch basic=new Switch(c);
-                basic.setText(R.string.basic_motion);basic.setTextColor(INK);basic.setMinHeight(dp(48));
-                basic.setChecked(host.basic);
-                basic.setOnCheckedChangeListener((b,on)->host.basic(on));line(basic);
-                notice(R.string.menu_display);
-                screenOption(-1,str(R.string.main_display));
-                screenOption(-2,str(R.string.automatic));
-                for(Display d:host.screens())screenOption(d.getDisplayId(),d.getName());
-                notice(R.string.screen_hint);break;
+            case 6: settings();break;
         }
     }
+    private static final int[] SECTIONS={R.string.settings,R.string.graphics,R.string.avatars,
+        R.string.camera,R.string.controls,R.string.interface_title,R.string.chat_people};
+    private static final int[] HELP={0,R.string.graphics_note,R.string.avatar_note,R.string.camera_note,
+        R.string.control_note,R.string.display_note,R.string.chat_note};
+    private static final int[] PROFILES={R.string.saver,R.string.balanced,R.string.high,R.string.custom};
+    private int section;
+    private boolean confirming;
+    private void settingsPage(int which){
+        section=which;confirming=false;
+        rendered=null;scroll.scrollTo(0,0);tick();
+    }
+    private void setting(Options.Key key){
+        Options options=host.options;
+        if(key.max==1){
+            Switch toggle=new Switch(c);
+            toggle.setText(key.title);toggle.setTextSize(15);toggle.setTextColor(INK);
+            toggle.setMinHeight(dp(54));toggle.setPadding(dp(14),dp(8),dp(14),dp(8));
+            toggle.setBackground(box(TILE));
+            toggle.setChecked(options.on(key));
+            toggle.setOnCheckedChangeListener((b,on)->options.set(key,on?1:0));
+            line(toggle);return;
+        }
+        LinearLayout card=new LinearLayout(c);card.setOrientation(VERTICAL);card.setBackground(box(TILE));
+        card.setPadding(dp(4),dp(4),dp(4),dp(3));
+        LinearLayout heading=row();
+        heading.addView(label(str(key.title),15,INK),new LayoutParams(0,-2,1));
+        TextView value=label(formatValue(key,options.get(key)),15,ACCENT);
+        value.setTypeface(Typeface.DEFAULT_BOLD);heading.addView(value);card.addView(heading);
+        SeekBar slider=new SeekBar(c);
+        slider.setContentDescription(str(key.title));
+        slider.setMax((key.max-key.min)/key.step);
+        slider.setProgress((options.get(key)-key.min)/key.step);
+        slider.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        slider.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            private boolean dragging;
+            public void onProgressChanged(SeekBar s,int progress,boolean user){
+                int v=key.min+key.step*progress;
+                value.setText(formatValue(key,v));
+                if(user && !dragging)options.set(key,v);
+            }
+            public void onStartTrackingTouch(SeekBar s){dragging=true;}
+            public void onStopTrackingTouch(SeekBar s){
+                dragging=false;options.set(key,key.min+key.step*s.getProgress());
+            }
+        });
+        card.addView(slider,new LayoutParams(-1,dp(44)));
+        line(card);
+    }
+    private String formatValue(Options.Key key,int value){
+        if(key.unit.equals("cm"))return String.format(Locale.getDefault(),"%.2f m",value/100.);
+        return value+key.unit;
+    }
+    private void category(int i){
+        LinearLayout card=row();card.setMinimumHeight(dp(64));card.setPadding(dp(12),dp(3),dp(8),dp(3));
+        int[] icons={0,5,1,4,6,3,2};
+        card.addView(new Glyph(c,icons[i]),new LayoutParams(dp(28),dp(28)));
+        LinearLayout words=new LinearLayout(c);words.setOrientation(VERTICAL);
+        TextView name=label(str(SECTIONS[i]),16,INK);name.setTypeface(Typeface.DEFAULT_BOLD);
+        words.addView(name);
+        TextView note=label(str(HELP[i]),13,MUTED);note.setPadding(dp(9),0,dp(9),dp(6));words.addView(note);
+        card.addView(words,new LayoutParams(0,-2,1));card.addView(label("›",24,TINT[icons[i]]));
+        interactive(card,v->settingsPage(i));line(card);
+    }
+    private void settings(){
+        title.setText(SECTIONS[section]);
+        back.setText(section==0?R.string.back_menu:R.string.back_settings);
+        if(confirming){
+            notice(R.string.reset_note);
+            line(button(R.string.reset_confirm,v->{
+                host.options.reset(section);
+                settingsPage(section);
+            }));
+            line(button(android.R.string.cancel,v->settingsPage(section)));return;
+        }
+        if(section==0){
+            int current=host.options.profile();
+            TextView profile=label(str(R.string.profile)+"  ·  "+str(PROFILES[current]),14,ACCENT);
+            line(profile);
+            LinearLayout presets=row();
+            for(int i=0;i<3;i++){
+                int index=i;
+                TextView pick=button(PROFILES[i],v->{host.options.preset(index);settingsPage(0);});
+                pick.setTextSize(14);pick.setPadding(dp(3),dp(5),dp(3),dp(5));
+                if(current==i)pick.setBackground(box(0xff245057));
+                LayoutParams lp=new LayoutParams(0,-2,1);lp.setMargins(dp(2),0,dp(2),0);
+                presets.addView(pick,lp);
+            }
+            line(presets);notice(R.string.preset_note);
+            for(int i=1;i<SECTIONS.length;i++)category(i);
+        }else{
+            if(section==5){
+                notice(R.string.menu_display);
+                screenOption(-1,str(R.string.main_display));screenOption(-2,str(R.string.automatic));
+                for(Display d:host.screens())screenOption(d.getDisplayId(),d.getName());
+                notice(R.string.screen_hint);
+            }
+            if(section==1)notice(R.string.quality_note);
+            if(section==2 || section==6)notice(R.string.distance_note);
+            for(Options.Key k:Options.Key.values())if(k.section==section)setting(k);
+            if(section==6 && online){
+                line(button(R.string.clear_chat,v->{
+                    if(v.getTag()==null){v.setTag(true);((TextView)v).setText(R.string.clear_ask);return;}
+                    if(ViewerActivity.command(9,"")){v.setEnabled(false);((TextView)v).setText(R.string.cleared);}
+                }));
+            }
+        }
+        TextView restore=button(section==0?R.string.reset_all:R.string.reset_section,v->{
+            confirming=true;rendered=null;tick();scroll.scrollTo(0,0);
+        });
+        restore.setTextColor(0xffffb991);line(restore);
+    }
+
     private void landmarks(String data) {
         String[] rows=data.split("\n");
         if(rows.length==0)return;

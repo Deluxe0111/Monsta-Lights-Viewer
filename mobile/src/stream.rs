@@ -13,6 +13,7 @@ type Span = (usize,usize);
 
 #[derive(Default)]
 pub struct Stream {
+    pub settings:crate::settings::Settings,
     pub base: Option<String>,
     next: u64,
     waiting: HashMap<u64,(Key,Stage)>,
@@ -64,7 +65,7 @@ impl Stream {
     }
 
     fn enqueue(&mut self,net:&NetClient,key:Key) {
-        if !key.0.is_nil() && self.waiting.len()<14 && !self.cache.contains_key(&key)
+        if !key.0.is_nil() && self.waiting.len()<(self.settings.fetch as usize) && !self.cache.contains_key(&key)
             && !self.waiting.values().any(|v|v.0==key)
             && !self.retry.get(&key).is_some_and(|t|t.elapsed()<Duration::from_secs(15)) {
             self.request(net,key,Stage::Header,(0,4096));

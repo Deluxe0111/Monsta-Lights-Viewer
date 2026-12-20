@@ -37,11 +37,10 @@ impl Node {
     }
 }
 
-pub const RANGE:f32=96.;
-const NEAR:f32=24.;
 
-fn detail(distance:f32,extent:f32,worn:bool)->u8 {
-    if distance<=NEAR {3}
+
+fn detail(distance:f32,extent:f32,worn:bool,near:f32)->u8 {
+    if distance<=near {3}
     else if (worn && distance<=48.) || extent*6.>=distance {2}
     else {1}
 }
@@ -173,6 +172,7 @@ impl Batch {
 
 #[derive(Default)]
 pub struct World {
+    pub settings:crate::settings::Settings,
     pub motions:crate::motion::Motions,
     pub nodes: HashMap<u32,Node>,
     pub stream: Stream,
@@ -194,6 +194,7 @@ impl World {
 
     pub fn build(&mut self,net:&NetClient,origin:Vec3,local:Option<u32>,yaw:f32) -> Batch {
         let mut out = Batch::default();
+        let near=self.settings.near as f32;
         self.stream.begin_view();
         let body = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2-yaw);
         let mut queue = Vec::new();
@@ -203,12 +204,13 @@ impl World {
             let distance = (owner.map_or(pose.p,|(_,p)|p.p)-origin).length_squared();
             let extent=n.size.abs().max_element().clamp(0.25,64.);
             let radius=if owner.is_some() {2.} else {extent*0.87};
-            if !distance.is_finite() || distance>(RANGE+radius).powi(2) { continue; }
-            let forward=(pose.p-origin).dot(body*Vec3::X)+3.35;
+            if !distance.is_finite() || distance>(self.settings.draw as f32+radius).powi(2) { continue; }
+            if !own && owner.is_some() && distance>(self.settings.avatar_range.min(self.settings.draw) as f32).powi(2) {continue;}
+            let forward=(pose.p-origin).dot(body*Vec3::X)+self.settings.boom_m();
             // Leave a wide margin for turning and the third-person boom.
-            if owner.is_none() && distance>(NEAR+radius).powi(2) && forward < -radius { continue; }
-            let priority=if own {0} else if n.avatar {1} else if owner.is_some() && distance<=NEAR*NEAR {2}
-                else if owner.is_none() && distance<=(NEAR+radius).powi(2) {3}
+            if owner.is_none() && distance>(near+radius).powi(2) && forward < -radius { continue; }
+            let priority=if own {0} else if n.avatar {1} else if owner.is_some() && distance<=near*near {2}
+                else if owner.is_none() && distance<=(near+radius).powi(2) {3}
                 else if owner.is_some() {4} else {5};
             let score=if owner.is_some() {distance} else if priority==3 {distance/(1.+extent.min(3.))} else {
                 let peripheral=forward+radius<distance.sqrt()*0.44;
@@ -242,7 +244,7 @@ impl World {
             if n.avatar {
                 if priority!=0 {
                     out.avatars+=1;
-                    if out.avatars<=24 {
+                    if out.avatars<=self.settings.avatars as usize {
                         if let Some(te)=bakes(id) { self.images.register(n.id,te); }
                         let (actor,base)=self.motions.actor(net,self.images.base.as_deref(),n.id,pose.p+origin,n.parent!=0,&mut out.motion);
                         actors.insert(id,actor);
@@ -279,7 +281,7 @@ impl World {
                 geometry:(Uuid::nil(),0),
             };
             let distance=owner.map_or(pose.p,|(_,p)|p.p-origin).length();
-            let lod=detail(distance,n.size.abs().max_element(),owner.is_some());
+            let lod=detail(distance,n.size.abs().max_element(),owner.is_some(),near);
             if let Some(sculpt) = n.volume.sculpt {
                 if !sculpt.is_mesh() { continue; }
                 look.geometry=(sculpt.texture,0);
@@ -329,10 +331,11 @@ mod tests {
     }
     #[test]
     fn detail_protects_nearby_clothes_and_room() {
-        assert_eq!(detail(23.,0.01,true),3);
-        assert_eq!(detail(20.,2.,false),3);
-        assert_eq!(detail(24.,0.1,false),3);
-        assert_eq!(detail(60.,1.,false),1);
+        assert_eq!(detail(23.,0.01,true,8.),2);
+        assert_eq!(detail(23.,0.01,true,24.),3);
+        assert_eq!(detail(20.,2.,false,24.),3);
+        assert_eq!(detail(24.,0.1,false,24.),3);
+        assert_eq!(detail(60.,1.,false,24.),1);
     }
     #[test]
     fn links_rotate_without_scaling_and_cycles_stop() {

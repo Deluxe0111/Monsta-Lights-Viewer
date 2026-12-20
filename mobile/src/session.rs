@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::{LazyLock, Mutex, MutexGuard}, time::{Dura
 #[derive(Default)]
 pub struct State {
     pub menu:crate::menu::Menu,
-    pub basic:bool,
+    pub settings:crate::settings::Settings,
     pub phase: i32, // See status mapping in ViewerActivity.
     pub stop: bool,
     pub generation: u64,
@@ -78,7 +78,7 @@ fn controls(at: Vec3, (v, yaw, pitch): (Vec2, f32, f32)) -> AgentControls {
     AgentControls {
         camera_center: at + Vec3::Z * 0.65,
         camera_at: head * Vec3::X, camera_left: head * Vec3::Y, camera_up: head * Vec3::Z,
-        body_rotation: body, head_rotation: head, control_flags: flags, far: crate::world::RANGE,
+        body_rotation: body, head_rotation: head, control_flags: flags, far: crate::settings::Settings::default().draw as f32,
         ..Default::default()
     }
 }
@@ -169,11 +169,15 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                         }
                     }
                 }
-                let (input,first,basic) = { let s = state(); (s.input,s.first,s.basic) };
-                dirty |= basic!=world.motions.basic;
-                world.motions.basic=basic;
-                let mut c = controls(origin, input);
-                c.camera_center = origin + crate::controls::eye_offset(c.camera_at, first);
+                let (input,first,settings) = { let s = state(); (s.input,s.first,s.settings) };
+                dirty |= world.settings!=settings;
+                world.settings=settings;
+                world.motions.basic=settings.basic!=0;
+                world.images.settings=settings;
+                world.stream.settings=settings;
+                let mut c = controls(origin,input);
+                c.far=settings.draw as f32;
+                c.camera_center=origin+crate::controls::eye_offset(c.camera_at,first,settings);
                 net.set_controls(c);
                 dirty |= world.stream.poll(&net,&mut world.images,&mut world.motions) || input.1 != last_yaw || frame.elapsed() >= Duration::from_secs(2);
                 if dirty && frame.elapsed() >= Duration::from_millis(125) {
@@ -284,7 +288,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
             }
             NetEvent::Chat(c) => {
                 if matches!(c.chat_type,aurora_net::ChatType::Normal|aurora_net::ChatType::Shout|aurora_net::ChatType::Whisper|aurora_net::ChatType::Region) {
-                    state().menu.receive(&c.from_name,&c.message);
+                    state().menu.receive(&c.from_name,&c.message,matches!(c.source_type,aurora_net::ChatSourceType::Object));
                 }
             }
             NetEvent::TeleportFailed{..}=>state().menu.teleport=2,

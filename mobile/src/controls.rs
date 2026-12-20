@@ -1,6 +1,7 @@
 use glam::{Mat4, Vec2, Vec3};
 
 pub struct Camera {
+    pub settings:crate::settings::Settings,
     pub live: bool,
     pub first: bool,
     position: Vec2,
@@ -16,7 +17,7 @@ pub struct Camera {
 impl Default for Camera {
     fn default() -> Self {
         Self {
-            live: false, first: false, position: Vec2::new(-3.2, -8.6), yaw: 0.355, pitch: 0.19,
+            settings:Default::default(),live: false, first: false, position: Vec2::new(-3.2, -8.6), yaw: 0.355, pitch: 0.19,
             stick: None, look: None, motion: Vec2::ZERO, pad: Vec2::ZERO, turn: Vec2::ZERO,
         }
     }
@@ -31,7 +32,7 @@ impl Camera {
     }
 
     pub fn down(&mut self, id: u64, point: Vec2, left: bool) {
-        let slot = if left { &mut self.stick } else { &mut self.look };
+        let slot = if left != (self.settings.swap_touch!=0) { &mut self.stick } else { &mut self.look };
         if slot.is_none() {
             *slot = Some((id, point));
         }
@@ -47,8 +48,9 @@ impl Camera {
         if let Some((finger, last)) = &mut self.look {
             if *finger == id {
                 let delta = p - *last;
-                self.yaw += delta.x * 3.;
-                self.pitch = (self.pitch - delta.y * 3.).clamp(-1.45, 1.45);
+                let gain=self.settings.touch_speed as f32*0.03;
+                self.yaw += delta.x * gain;
+                self.pitch = (self.pitch - delta.y * gain * if self.settings.invert_touch!=0 {-1.} else {1.}).clamp(-1.45, 1.45);
                 *last = p;
             }
         }
@@ -74,8 +76,9 @@ impl Camera {
     }
 
     pub fn sticks(&mut self, left: Vec2, right: Vec2) {
-        self.pad = filtered(left);
-        self.turn = filtered(right);
+        let dead=self.settings.deadzone as f32/100.;
+        self.pad=filtered(left,dead);
+        self.turn=filtered(right,dead);
     }
 
     pub fn axes(&self) -> Vec2 {
@@ -87,8 +90,9 @@ impl Camera {
     }
 
     pub fn advance(&mut self, seconds: f32, aspect: f32) -> Mat4 {
-        self.yaw += self.turn.x * 2.6 * seconds.min(0.05);
-        self.pitch = (self.pitch - self.turn.y * 1.9 * seconds.min(0.05)).clamp(-1.45, 1.45);
+        let gain=self.settings.pad_speed as f32/100.;
+        self.yaw += gain*self.turn.x * 2.6 * seconds.min(0.05);
+        self.pitch = (self.pitch - self.turn.y * gain * (if self.settings.invert_pad!=0 {-1.9} else {1.9}) * seconds.min(0.05)).clamp(-1.45, 1.45);
         let (s, c) = self.yaw.sin_cos();
         let forward = Vec2::new(s, c);
         let velocity = Vec2::new(c, -s) * self.axes().x - forward * self.axes().y;
@@ -100,9 +104,9 @@ impl Camera {
             self.position = (self.position + velocity * seconds.min(0.05) * 4.).clamp_length_max(11.3);
         }
         let dir = (forward * self.pitch.cos()).extend(self.pitch.sin());
-        let eye = if self.live { eye_offset(dir, self.first) } else { self.position.extend(1.65) };
+        let eye = if self.live { eye_offset(dir, self.first,self.settings) } else { self.position.extend(1.65) };
         let view = glam::camera::rh::view::look_at_mat4(eye, eye + dir, Vec3::Z);
-        glam::camera::rh::proj::directx::perspective_infinite_reverse(1.13, aspect, 0.07) * view
+        glam::camera::rh::proj::directx::perspective_infinite_reverse((self.settings.fov as f32).to_radians(), aspect, 0.07) * view
     }
 }
 
@@ -123,10 +127,10 @@ fn independent_fingers_and_pause() {
     assert!(!c.moving());
 }
 
-fn filtered(raw: Vec2) -> Vec2 {
+fn filtered(raw: Vec2,dead:f32) -> Vec2 {
     let radius = raw.length();
-    if !radius.is_finite() || radius <= 0.16 { return Vec2::ZERO; }
-    raw / radius * ((radius.min(1.) - 0.16) / 0.84)
+    if !radius.is_finite() || radius <= dead { return Vec2::ZERO; }
+    raw / radius * ((radius.min(1.) - dead) / (1.-dead))
 }
 
 #[test]
@@ -143,14 +147,34 @@ fn sticks_reject_drift_and_release_on_cancel() {
 }
 
 // Keep the simulator interest camera and the rendered eye at the same point.
-pub fn eye_offset(dir: Vec3, first: bool) -> Vec3 {
-    if first { Vec3::Z * 0.65 } else { Vec3::Z * 0.38 - dir * 3.35 }
+pub fn eye_offset(dir: Vec3, first: bool,settings:crate::settings::Settings) -> Vec3 {
+    if first { Vec3::Z * 0.65 } else { Vec3::Z * (settings.elevation as f32/100.) - dir * settings.boom_m() }
 }
 
 #[test]
 fn chase_camera_follows_heading_and_keeps_feet_visible() {
     for dir in [Vec3::Y, Vec3::X, -Vec3::Y] {
-        assert!(eye_offset(dir, false).dot(dir) < -3.);
-        assert_eq!(eye_offset(dir, true), Vec3::Z * 0.65);
+        assert!(eye_offset(dir, false,Default::default()).dot(dir) < -3.);
+        assert_eq!(eye_offset(dir, true,Default::default()), Vec3::Z * 0.65);
     }
+}
+
+#[test]
+fn adjusted_controls_and_camera_are_live() {
+    let mut c=Camera::default();
+    c.settings.deadzone=30;
+    c.settings.invert_pad=1;
+    c.sticks(Vec2::X*0.25,Vec2::Y);
+    let before=c.pitch;
+    c.advance(0.05,1.);
+    assert_eq!(c.axes(),Vec2::ZERO);
+    assert!(c.pitch>before);
+    c.settings.swap_touch=1;
+    c.settings.invert_touch=1;
+    c.down(0,Vec2::ZERO,true);
+    let before=c.pitch;
+    c.drag(0,Vec2::Y*0.05);
+    assert!(c.pitch>before);
+    c.settings.boom=525;
+    assert_eq!(eye_offset(Vec3::Y,false,c.settings).y,-5.25);
 }

@@ -13,7 +13,8 @@ fn clean(s:&str)->String {
 pub struct Menu {
     pub people:String,
     pub location:String,
-    chat:VecDeque<String>,
+    chat:VecDeque<(bool,String)>,
+    pub hide_objects:bool,
     places:HashMap<Uuid,(String,Uuid)>,
     pub requested:bool,
     pub pending:bool,
@@ -25,7 +26,7 @@ impl Menu {
     pub fn snapshot(&self,page:i32)->String {
         match page {
             1=>self.people.clone(),
-            2=>self.chat.iter().cloned().collect::<Vec<_>>().join("\n"),
+            2=>self.chat.iter().filter(|(object,_)|!self.hide_objects || !object).map(|(_,s)|s.as_str()).collect::<Vec<_>>().join("\n"),
             3=>{
                 let mut rows:Vec<_>=self.places.iter().map(|(id,(name,_))|format!("{name}\t{id}")).collect();
                 rows.sort_unstable();
@@ -38,6 +39,7 @@ impl Menu {
     pub fn command(&mut self,kind:i32,value:&str)->bool {
         if self.commands.len()>=8 {return false;}
         match kind {
+            9=>self.chat.clear(),
             2 if !value.trim().is_empty() && value.len()<=1023 && !value.chars().any(char::is_control)=>{
                 // Never accidentally speak a channel command in public.
                 let (channel,message)=if value.starts_with('/') && !value.starts_with("/me ") {
@@ -58,10 +60,10 @@ impl Menu {
         }
         true
     }
-    pub fn receive(&mut self,name:&str,message:&str) {
+    pub fn receive(&mut self,name:&str,message:&str,object:bool) {
         if message.is_empty() {return;}
         if self.chat.len()>=80 {self.chat.pop_front();}
-        self.chat.push_back(format!("{}\t{}",clean(name),clean(message)));
+        self.chat.push_back((object,format!("{}\t{}",clean(name),clean(message))));
     }
     pub fn begin(&mut self,pending:bool) {self.places.clear();self.pending=pending;}
     pub fn inventory(&mut self,f:&FolderContents) {
@@ -92,7 +94,7 @@ pub fn nearby(world:&World,local:Option<u32>,origin:Vec3)->String {
         if !n.avatar || Some(id)==local {continue;}
         if let Some(p)=agent_position(&world.nodes,id) {
             let distance=origin.distance(p);
-            if distance.is_finite() && distance<=crate::world::RANGE {
+            if distance.is_finite() && distance<=world.settings.people_m() {
                 people.push((distance,clean(&n.name)));
             }
         }
@@ -122,8 +124,21 @@ fn only_known_landmarks_and_explicit_local_messages_are_queued() {
 #[test]
 fn chat_is_bounded_and_cannot_inject_rows() {
     let mut m=Menu::default();
-    for _ in 0..100 {m.receive("Name\t","text\nline");}
+    for _ in 0..100 {m.receive("Name\t","text\nline",false);}
     let rows=m.snapshot(2);
     assert_eq!(rows.lines().count(),80);
     assert!(rows.lines().all(|l|l=="Name\ttextline"));
+}
+
+#[test]
+fn object_filter_is_reversible_and_clear_empties_history() {
+    let mut m=Menu::default();
+    m.receive("Agent","Hi",false);
+    m.receive("Object","Status",true);
+    m.hide_objects=true;
+    assert_eq!(m.snapshot(2),"Agent\tHi");
+    m.hide_objects=false;
+    assert_eq!(m.snapshot(2).lines().count(),2);
+    assert!(m.command(9,""));
+    assert!(m.snapshot(2).is_empty());
 }

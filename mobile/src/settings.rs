@@ -1,0 +1,107 @@
+//! Bounded, atomic snapshot of the Android preference controls.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct Settings {
+    pub draw:i32,
+    pub near:i32,
+    pub maps:i32,
+    pub pbr:i32,
+    pub fetch:i32,
+    pub avatars:i32,
+    pub avatar_range:i32,
+    pub basic:i32,
+    pub fov:i32,
+    pub boom:i32,
+    pub elevation:i32,
+    pub pad_speed:i32,
+    pub deadzone:i32,
+    pub invert_pad:i32,
+    pub touch_speed:i32,
+    pub invert_touch:i32,
+    pub swap_touch:i32,
+    pub stats:i32,
+    pub awake:i32,
+    pub font:i32,
+    pub autoscroll:i32,
+    pub objects:i32,
+    pub people_range:i32,
+}
+impl Default for Settings {
+    fn default()->Self {
+        Self {
+            draw:96,
+            near:24,
+            maps:255,
+            pbr:1,
+            fetch:14,
+            avatars:24,
+            avatar_range:96,
+            basic:0,
+            fov:65,
+            boom:335,
+            elevation:38,
+            pad_speed:100,
+            deadzone:16,
+            invert_pad:0,
+            touch_speed:100,
+            invert_touch:0,
+            swap_touch:0,
+            stats:1,
+            awake:0,
+            font:15,
+            autoscroll:1,
+            objects:1,
+            people_range:96,
+        }
+    }
+}
+impl Settings {
+    pub fn parse(data:&str)->Option<Self> {
+        if data.len()>512 {return None;}
+        let mut out=Self::default();
+        let mut seen=0u32;
+        for pair in data.split(',') {
+            let (key,value)=pair.split_once('=')?;
+            let n=value.parse::<i32>().ok()?;
+            let bit=match key {
+                "draw" if (32..=128).contains(&n)=>{out.draw=n;1<<0}
+                "near" if (8..=32).contains(&n)=>{out.near=n;1<<1}
+                "maps" if (63..=255).contains(&n)=>{out.maps=n;1<<2}
+                "pbr" if (0..=1).contains(&n)=>{out.pbr=n;1<<3}
+                "fetch" if (4..=16).contains(&n)=>{out.fetch=n;1<<4}
+                "avatars" if (2..=32).contains(&n)=>{out.avatars=n;1<<5}
+                "avatar_range" if (16..=96).contains(&n)=>{out.avatar_range=n;1<<6}
+                "basic" if (0..=1).contains(&n)=>{out.basic=n;1<<7}
+                "fov" if (45..=95).contains(&n)=>{out.fov=n;1<<8}
+                "boom" if (150..=600).contains(&n)=>{out.boom=n;1<<9}
+                "elevation" if (0..=120).contains(&n)=>{out.elevation=n;1<<10}
+                "pad_speed" if (25..=200).contains(&n)=>{out.pad_speed=n;1<<11}
+                "deadzone" if (0..=40).contains(&n)=>{out.deadzone=n;1<<12}
+                "invert_pad" if (0..=1).contains(&n)=>{out.invert_pad=n;1<<13}
+                "touch_speed" if (25..=200).contains(&n)=>{out.touch_speed=n;1<<14}
+                "invert_touch" if (0..=1).contains(&n)=>{out.invert_touch=n;1<<15}
+                "swap_touch" if (0..=1).contains(&n)=>{out.swap_touch=n;1<<16}
+                "stats" if (0..=1).contains(&n)=>{out.stats=n;1<<17}
+                "awake" if (0..=1).contains(&n)=>{out.awake=n;1<<18}
+                "font" if (12..=24).contains(&n)=>{out.font=n;1<<19}
+                "autoscroll" if (0..=1).contains(&n)=>{out.autoscroll=n;1<<20}
+                "objects" if (0..=1).contains(&n)=>{out.objects=n;1<<21}
+                "people_range" if (8..=96).contains(&n)=>{out.people_range=n;1<<22}
+                _=>return None
+            };
+            if seen&bit!=0 {return None;}
+            seen|=bit;
+        }
+        (seen==(1<<23)-1).then_some(out)
+    }
+    pub fn boom_m(self)->f32 {self.boom as f32/100.}
+    pub fn people_m(self)->f32 {self.draw.min(self.people_range) as f32}
+}
+#[test]
+fn preferences_require_one_complete_valid_snapshot() {
+    let defaults="draw=96,near=24,maps=255,pbr=1,fetch=14,avatars=24,avatar_range=96,basic=0,fov=65,boom=335,elevation=38,pad_speed=100,deadzone=16,invert_pad=0,touch_speed=100,invert_touch=0,swap_touch=0,stats=1,awake=0,font=15,autoscroll=1,objects=1,people_range=96";
+    assert_eq!(Settings::parse(defaults),Some(Settings::default()));
+    assert!(Settings::parse(&defaults.replace("draw=96","draw=999")).is_none());
+    assert!(Settings::parse("near=8").is_none());
+    assert!(Settings::parse(&defaults.replace("basic=0","pbr=0")).is_none());
+    assert_eq!(Settings::parse(&defaults.replace("draw=96","draw=40")).unwrap().people_m(),40.);
+}

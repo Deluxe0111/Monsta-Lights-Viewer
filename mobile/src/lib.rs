@@ -1,3 +1,4 @@
+mod settings;
 mod joint_overrides;
 mod menu;
 mod shape;
@@ -87,6 +88,7 @@ impl ApplicationHandler for Preview {
             }
             WindowEvent::RedrawRequested if size.width > 0 && size.height > 0 => {
                 let state = session::state();
+                self.camera.settings=state.settings;
                 if state.generation != self.revision {
                     self.revision = state.generation;
                     let snapshot = state.scene.clone();

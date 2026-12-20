@@ -16,6 +16,7 @@ pub fn wake() {
 }
 
 pub fn apply(camera: &mut Camera) {
+    camera.settings=session::state().settings;
     let Ok(mut input) = INPUT.lock() else { return };
     for (kind,id,[x,y,z,w]) in input.drain(..) {
         match kind {
@@ -99,6 +100,13 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_panel(env:JN
 pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_command(mut env:JNIEnv,_:JClass,kind:i32,value:JString)->u8 {
     let Ok(v)=env.get_string(&value) else {return 0};
     let mut s=session::state();
-    if kind==7 {s.basic=String::from(v)=="1";return 1;}
+    if kind==8 {
+        let Some(settings)=crate::settings::Settings::parse(&String::from(v)) else {return 0};
+        s.settings=settings;
+        s.menu.hide_objects=settings.objects==0;
+        drop(s);
+        wake();
+        return 1;
+    }
     u8::from(s.phase==3 && s.menu.command(kind,&String::from(v)))
 }

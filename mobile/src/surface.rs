@@ -98,6 +98,7 @@ pub struct Used {
 }
 
 pub struct Images {
+    pub settings:crate::settings::Settings,
     pub base:Option<String>,
     pub service:String,
     bakes:HashMap<Uuid,(Uuid,&'static str)>,
@@ -115,7 +116,7 @@ pub struct Images {
 impl Default for Images {
     fn default()->Self {
         let (tx,rx)=mpsc::channel();
-        Self {base:None,service:String::new(),bakes:HashMap::new(),fallback:HashSet::new(),serial:1<<63,clock:0,materials:HashMap::new(),slots:HashMap::new(),
+        Self {settings:Default::default(),base:None,service:String::new(),bakes:HashMap::new(),fallback:HashSet::new(),serial:1<<63,clock:0,materials:HashMap::new(),slots:HashMap::new(),
               jobs:HashMap::new(),retry:HashMap::new(),tx,rx}
     }
 }
@@ -159,7 +160,7 @@ impl Images {
 
     fn request(&mut self,net:&NetClient,key:Key,prefix:Vec<u8>) {
         let Some(base)=&self.base else { return };
-        if self.jobs.len()>=MAX_JOBS || self.jobs.values().any(|j| j.key==key)
+        if self.jobs.len()>=MAX_JOBS.min(self.settings.fetch as usize) || self.jobs.values().any(|j| j.key==key)
             || self.retry.get(&key).is_some_and(|t| t.elapsed()<Duration::from_secs(60)) { return; }
         let start=prefix.len() as u64;
         let join=if base.contains('?') {"&"} else if base.ends_with('/') {"?"} else {"/?"};
@@ -239,7 +240,7 @@ impl Images {
 
     fn layer(&mut self,net:&NetClient,id:Uuid,used:&mut Used) -> u32 {
         if id.is_nil() || [BLANK_TEXTURE,DEFAULT_TEXTURE,IMG_DEFAULT_AVATAR,IMG_INVISIBLE].contains(&id) { return 0; }
-        if used.wanted.len()>=LAYERS-1 && !used.wanted.contains(&id) { return 0; }
+        if used.wanted.len()>=(self.settings.maps as usize).min(LAYERS-1) && !used.wanted.contains(&id) { return 0; }
         used.wanted.insert(id);
         self.clock+=1;
         if let Some((n,p,t))=self.slots.get_mut(&id) {
@@ -252,7 +253,7 @@ impl Images {
     pub fn surface(&mut self,net:&NetClient,used:&mut Used,tf:TextureFace,
         material:Option<Uuid>,override_:Option<&PbrOverride>,bakes:Option<&TextureEntry>) -> Paint {
         let mut paint=Paint::legacy(tf);
-        if let Some(id)=material.filter(|id|!id.is_nil()) {
+        if let Some(id)=material.filter(|id|self.settings.pbr!=0 && !id.is_nil()) {
             if let Some(base)=self.materials.get(&id) {
                 let mut m=base.clone();
                 if let Some(ov)=override_ { m.apply_override(ov); }
