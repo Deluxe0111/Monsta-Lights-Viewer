@@ -1,0 +1,39 @@
+name: Monsta Android
+on:
+  push:
+    branches: [feat/android-port]
+    paths: ['mobile/**', 'crates/aurora-prim/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            mobile
+            crates
+      - name: Prepare Rust and Android
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --locked --version 4.1.2
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+      - name: Test and build offline APK
+        working-directory: mobile
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Monsta-Lights-arm64
+          path: mobile/out/Monsta-Lights.apk
+          if-no-files-found: error
