@@ -119,8 +119,8 @@ pub static BODY: LazyLock<Model> = LazyLock::new(|| {
     Model { faces, rigged: false }
 });
 
-pub fn prim(params: &aurora_prim::VolumeParams) -> Model {
-    let faces = aurora_prim::generate_volume(params, 1.5).faces.into_iter().map(|f| Face {
+pub fn prim(params: &aurora_prim::VolumeParams,lod:u8) -> Model {
+    let faces = aurora_prim::generate_volume(params, match lod {3=>4.,2=>2.5,_=>1.5}).faces.into_iter().map(|f| Face {
         points: f.positions, uvs: f.uvs, normals: f.normals, indices: f.indices,
     }).collect();
     Model { faces, rigged: false }

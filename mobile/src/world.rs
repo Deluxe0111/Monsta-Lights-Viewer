@@ -168,7 +168,7 @@ pub struct World {
     pub images: Images,
     pub appearances: HashMap<Uuid,Arc<TextureEntry>>,
     pub overrides: HashMap<u32,HashMap<u8,PbrOverride>>,
-    prims: Vec<(VolumeParams,Model)>,
+    prims: Vec<(VolumeParams,u8,Model)>,
 }
 
 impl World {
@@ -182,6 +182,7 @@ impl World {
 
     pub fn build(&mut self,net:&NetClient,origin:Vec3,local:Option<u32>,yaw:f32) -> Batch {
         let mut out = Batch::default();
+        self.stream.begin_view();
         let body = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2-yaw);
         let mut queue = Vec::new();
         for (&id,n) in &self.nodes {
@@ -239,12 +240,12 @@ impl World {
                 overrides:self.overrides.get(&id),body:false,own:priority==0,
                 geometry:(Uuid::nil(),0),
             };
+            let distance=owner.map_or(pose.p,|(_,p)|p.p-origin).length();
+            let lod=detail(distance,n.size.abs().max_element(),owner.is_some());
             if let Some(sculpt) = n.volume.sculpt {
                 if !sculpt.is_mesh() { continue; }
                 look.geometry=(sculpt.texture,0);
                 out.total+=1;
-                let distance=owner.map_or(pose.p,|(_,p)|p.p-origin).length();
-                let lod=detail(distance,n.size.abs().max_element(),owner.is_some());
                 let Some((level,m))=self.stream.get(net,sculpt.texture,lod) else { continue };
                 look.geometry.1=level as usize;
                 out.cached+=1;
@@ -258,15 +259,15 @@ impl World {
                 };
                 if drawn { out.loaded+=1; }
             } else {
-                let index = if let Some(i) = self.prims.iter().position(|(v,_)| *v==n.volume) { i }
+                let index = if let Some(i) = self.prims.iter().position(|(v,l,_)| *l==lod && *v==n.volume) { i }
                 else {
                     if generated>=96 { continue; }
                     generated+=1;
-                    self.prims.push((n.volume,model::prim(&n.volume)));
+                    self.prims.push((n.volume,lod,model::prim(&n.volume,lod)));
                     self.prims.len()-1
                 };
                 look.geometry.1=index+1;
-                out.draw(net,&mut self.images,&self.prims[index].1,pose,n.size,&look,budget);
+                out.draw(net,&mut self.images,&self.prims[index].2,pose,n.size,&look,budget);
             }
         }
         self.prims.drain(..self.prims.len().saturating_sub(1536));
@@ -321,8 +322,11 @@ mod tests {
         let result = w.build(&net,Vec3::ZERO,None,0.);
         assert_eq!(result.avatars,1);
         assert!(result.draws.iter().any(|d|d.2));
-        assert!(result.draws.iter().any(|d|!d.2 && d.1.len()==3));
+        assert!(result.draws.iter().any(|d|!d.2 && d.1.len()==2));
         assert!(result.instances.iter().any(|v|v[0][1]==85.));
+        assert!(result.instances.iter().any(|v|v[0][1]==-22.));
+        assert!(w.prims.iter().any(|(_,lod,_)|*lod==3));
+        assert!(w.prims.iter().any(|(_,lod,_)|*lod==1));
         assert!(result.indices.iter().all(|i| (*i as usize)<result.points.len()));
         assert!(result.points.iter().all(|p| p.position.iter().all(|x| x.is_finite())));
     }
