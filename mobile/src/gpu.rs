@@ -185,7 +185,7 @@ fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,
                 buffers: &[w::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Vertex>() as u64,
                     step_mode: w::VertexStepMode::Vertex,
-                    attributes: &w::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 9 => Uint32x2],
+                    attributes: &w::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 9 => Uint8x4, 10 => Unorm8x4],
                 },w::VertexBufferLayout {
                     array_stride:std::mem::size_of::<crate::world::Instance>() as u64,
                     step_mode:w::VertexStepMode::Instance,
@@ -250,7 +250,10 @@ fn textured_triangle_readback() {
     },None)).unwrap();
     let format=w::TextureFormat::Rgba8UnormSrgb;
     let (pipeline,camera,textures,group,bones)=colour_pass(&device,format);
-    queue.write_buffer(&bones,64,bytemuck::cast_slice(&glam::Mat4::from_translation(glam::Vec3::X*1.5).to_cols_array()));
+    // Four different nonzero indices, packed bytes and a nonzero palette base.
+    for (j,x) in [(1,0.),(3,1.),(9,2.),(17,3.)] {
+        queue.write_buffer(&bones,(j+1)*64,bytemuck::cast_slice(&glam::Mat4::from_translation(glam::Vec3::X*x).to_cols_array()));
+    }
     queue.write_buffer(&camera,0,bytemuck::cast_slice(&glam::Mat4::IDENTITY.to_cols_array()));
     let expected=[22u8,177,95,255];
     queue.write_texture(w::TexelCopyTextureInfo {
@@ -259,10 +262,10 @@ fn textured_triangle_readback() {
     w::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(SIDE*4),rows_per_image:Some(SIDE)},
     w::Extent3d{width:SIDE,height:SIDE,depth_or_array_layers:1});
     let vertices=[[-1.,-1.,0.6],[3.,-1.,0.6],[-1.,3.,0.6]].map(|position| Vertex {
-        position,colour:[1.;3],surface:[0.5,0.5,3.,0.25],
+        position,colour:[1.;3],uv:[0.5,0.5],joints:[0;4],weights:[0;4],
     });
     let mut skinned=vertices.clone();
-    for v in &mut skinned {v.surface=[0.5,0.5,0.,f32::from_bits(255)];}
+    for v in &mut skinned {v.joints=[1,3,9,17];v.weights=[64;4];}
     let vertices=[vertices,skinned].concat();
     let buffer=device.create_buffer_init(&w::util::BufferInitDescriptor {
         label:None,contents:bytemuck::cast_slice(&vertices),usage:w::BufferUsages::VERTEX,
@@ -313,6 +316,6 @@ fn textured_triangle_readback() {
     let pixels=output.slice(..).get_mapped_range();
     // The translated triangle starts at clip x=0.5, between columns two and three.
     assert_eq!(&pixels[8..12],&[0,0,0,255]);
-    assert_eq!(&pixels[..4],&pixels[12..16]);
-    for (actual,want) in pixels[..4].iter().zip(expected) { assert!(actual.abs_diff(want)<=2,"pixel {:?}",&pixels[..4]); }
+    assert_eq!(&pixels[..4],&[255;4]);
+    for (actual,want) in pixels[12..16].iter().zip(expected) { assert!(actual.abs_diff(want)<=2,"pixel {:?}",&pixels[12..16]); }
 }

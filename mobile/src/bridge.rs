@@ -99,5 +99,6 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_panel(env:JN
 pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_command(mut env:JNIEnv,_:JClass,kind:i32,value:JString)->u8 {
     let Ok(v)=env.get_string(&value) else {return 0};
     let mut s=session::state();
+    if kind==7 {s.basic=String::from(v)=="1";return 1;}
     u8::from(s.phase==3 && s.menu.command(kind,&String::from(v)))
 }

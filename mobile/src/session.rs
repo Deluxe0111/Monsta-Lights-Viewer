@@ -6,6 +6,7 @@ use std::{collections::HashMap, sync::{LazyLock, Mutex, MutexGuard}, time::{Dura
 #[derive(Default)]
 pub struct State {
     pub menu:crate::menu::Menu,
+    pub basic:bool,
     pub phase: i32, // See status mapping in ViewerActivity.
     pub stop: bool,
     pub generation: u64,
@@ -168,7 +169,9 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                         }
                     }
                 }
-                let (input,first) = { let s = state(); (s.input,s.first) };
+                let (input,first,basic) = { let s = state(); (s.input,s.first,s.basic) };
+                dirty |= basic!=world.motions.basic;
+                world.motions.basic=basic;
                 let mut c = controls(origin, input);
                 c.camera_center = origin + crate::controls::eye_offset(c.camera_at, first);
                 net.set_controls(c);

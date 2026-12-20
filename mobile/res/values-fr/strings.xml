@@ -76,4 +76,7 @@
     <string name="screen_hint">Choisissez un écran de confiance. Le chat et les noms y seront visibles.</string>
     <string name="range_hint">À proximité · 96 m maximum</string>
     <string name="grid_title">Monsta Lights</string>
+    <string name="lower_menu">Écran du bas</string>
+    <string name="no_display">Aucun second écran détecté</string>
+    <string name="basic_motion">Marche et course uniquement</string>
 </resources>

@@ -76,4 +76,7 @@
     <string name="screen_hint">Only choose a screen you trust. It can show chat and names.</string>
     <string name="range_hint">Nearby · up to 96 m</string>
     <string name="grid_title">Monsta Lights</string>
+    <string name="lower_menu">Lower screen</string>
+    <string name="no_display">No second screen detected</string>
+    <string name="basic_motion">Walk and run only</string>
 </resources>

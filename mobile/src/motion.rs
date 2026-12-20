@@ -1,6 +1,7 @@
 //! Per-avatar appearance and simulator motion state. Only palettes change between draws.
 use crate::{model::{self,Bindings,Model},shape::{self,Shape,PARAMS}};
 use aurora_assets::Animation;
+use crate::joint_overrides::JointOverrides;
 use aurora_net::{NetClient,FetchRequest,FetchResult,Lane,fetch::ByteRange};
 use glam::{Mat4,Quat,Vec3};
 use std::{collections::HashMap,sync::{Arc,LazyLock},time::Instant};
@@ -69,6 +70,7 @@ static LOCOMOTION:LazyLock<HashMap<Uuid,Arc<Animation>>>=LazyLock::new(||
 
 #[derive(Default)]
 pub struct Motions {
+    pub basic:bool,
     values:HashMap<Uuid,Vec<u8>>,
     bodies:HashMap<Uuid,(Arc<Shape>,Arc<Model>)>,
     playing:HashMap<Uuid,Vec<(Uuid,i32,Instant)>>,
@@ -81,6 +83,7 @@ pub struct Motions {
 
 #[derive(Clone)]
 struct Actor {
+    overrides:JointOverrides,
     shape:Arc<Shape>,
     clips:Vec<(Instant,Arc<Animation>)>,
 }
@@ -142,6 +145,7 @@ impl Motions {
         let walking=!seated && last.is_some_and(|t|t.elapsed().as_millis()<350);
         let start=*since;
         let mut list=self.playing.get(&id).cloned().unwrap_or_default();
+        if self.basic {list.retain(|t|matches!(t.0,ANIM_WALK|ANIM_RUN));}
         if walking && !list.iter().any(|t|matches!(t.0,ANIM_WALK|ANIM_RUN)) {
             list.insert(0,(ANIM_WALK,0,start));
         }
@@ -150,7 +154,7 @@ impl Motions {
             Some((start,a))
         }).collect();
         let index=frame.actors.len();
-        frame.actors.push(Actor{shape,clips});
+        frame.actors.push(Actor{overrides:JointOverrides::new(&RIG),shape,clips});
         (index,body)
     }
 }
@@ -161,7 +165,9 @@ impl Actor {
         let rig=&*RIG;
         let mut rot=rig.rot.clone();
         let mut pos=self.shape.local_pos.clone();
-        let scale=&self.shape.scale;
+        let mut scale=self.shape.scale.clone();
+        self.overrides.apply(rig,&mut pos,&mut scale);
+        let (foot,height)=shape::body_size(rig,&pos,&scale);
         let mut priorities=vec![(i32::MIN,i32::MIN);rig.len()];
         for (name,angle) in [("mShoulderLeft",-1.23),("mShoulderRight",1.23)] {
             if let Some(&i)=rig.names.get(name) {rot[i]=Quat::from_rotation_x(angle)*rot[i];}
@@ -179,16 +185,17 @@ impl Actor {
                     rot[j]=rot[j].slerp(q.normalize(),weight);
                     priorities[j].0=prio;
                 }
-                if prio>=priorities[j].1 && let Some(p)=motion.position_at_loop(t,clip.loop_range())
-                    && p.is_finite() {
-                    let target=if j==rig.pelvis {rig.local_pos[j]+p} else {p};
+                // Preserve the shaped and fitted skeleton's local bone lengths.
+                // Only the pelvis can translate the whole avatar.
+                if j==rig.pelvis && prio>=priorities[j].1 && let Some(p)=motion.position_at_loop(t,clip.loop_range())
+                    && p.is_finite() && p.length_squared()<=9. {
+                    let target=rig.local_pos[j]+p;
                     pos[j]=pos[j].lerp(target,weight);
                     priorities[j].1=prio;
                 }
             }
         }
-        let (foot,height)=shape::body_size(rig,&self.shape.local_pos,scale);
-        let dz=foot-height*0.5+self.shape.hover;
+        let dz=foot-height*0.5+self.shape.hover+self.overrides.pelvis_fixup();
         let mut matrices=Vec::with_capacity(rig.len());
         for (i,j) in sk.joints.iter().enumerate() {
             if let Some(parent)=j.parent {
@@ -210,6 +217,9 @@ pub struct Frame {
     count:usize,
 }
 impl Frame {
+    pub fn override_joints(&mut self,actor:usize,id:Uuid,skin:&aurora_assets::SkinInfo) {
+        self.actors[actor].overrides.add(&RIG,id,skin);
+    }
     pub fn moving(&self)->bool {
         self.actors.iter().any(|a|a.clips.iter().any(|(start,c)|c.looping || start.elapsed().as_secs_f32()<=c.duration))
     }
@@ -263,12 +273,50 @@ mod tests {
         assert_eq!(motions.playing[&id][0].2,start);
         let shape=Arc::new(PARAMS.shape(&[],&RIG));
         let clip=LOCOMOTION[&walk_run_asset(ANIM_WALK,shape.male)].clone();
-        let actor=Actor{shape,clips:vec![(start,clip)]};
+        let actor=Actor{overrides:JointOverrides::new(&RIG),shape,clips:vec![(start,clip)]};
         let a=actor.pose(start+std::time::Duration::from_millis(500));
         let b=actor.pose(start+std::time::Duration::from_millis(730));
         assert!(a.iter().chain(&b).all(|m|m.is_finite()));
         assert_ne!(a[RIG.names["mKneeLeft"]],b[RIG.names["mKneeLeft"]]);
         motions.update(id,vec![]);
         assert!(motions.playing[&id].is_empty());
+    }
+
+    #[test]
+    fn gait_vertices_remain_close_to_the_wearer() {
+        let body=model::body(&[]);
+        let start=Instant::now();
+        for clip in LOCOMOTION.values() {
+            let mut frame=Frame::default();
+            frame.actors.push(Actor{overrides:JointOverrides::new(&RIG),
+                shape:Arc::new(PARAMS.shape(&[],&RIG)),clips:vec![(start,clip.clone())]});
+            let base=frame.bind(0,body.bind.clone(),Mat4::IDENTITY) as usize;
+            for step in 0..12 {
+                let palette=frame.matrices(start+std::time::Duration::from_millis(step*100));
+                for face in &body.faces {
+                    let mut positions=Vec::new();
+                    for (p,[indices,weights]) in face.points.iter().zip(&face.skin) {
+                        let mut q=Vec3::ZERO;
+                        let mut sum=0.;
+                        for k in 0..4 {
+                            let m=Mat4::from_cols_array(&palette[base+indices[k] as usize]);
+                            q+=m.transform_point3(Vec3::from_array(*p))*weights[k] as f32;
+                            sum+=weights[k] as f32;
+                        }
+                        q/=sum;
+                        assert!(q.is_finite() && q.length()<2.,"outlier {q:?}");
+                        positions.push(q);
+                    }
+                    for tri in face.indices.chunks_exact(3) {
+                        for k in 0..3 {
+                            let (a,b)=(tri[k] as usize,tri[(k+1)%3] as usize);
+                            let rest=Vec3::from_array(face.points[a]).distance(Vec3::from_array(face.points[b]));
+                            let posed=positions[a].distance(positions[b]);
+                            assert!(posed<=rest*3.+0.08,"edge stretched from {rest} to {posed}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

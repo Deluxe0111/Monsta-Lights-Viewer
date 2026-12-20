@@ -76,4 +76,7 @@
     <string name="screen_hint">チャットや名前が表示されるため、信頼できる画面を選択してください。</string>
     <string name="range_hint">近くの住人 · 最大96 m</string>
     <string name="grid_title">Monsta Lights</string>
+    <string name="lower_menu">下画面</string>
+    <string name="no_display">セカンド画面が見つかりません</string>
+    <string name="basic_motion">歩行と走行のみ</string>
 </resources>

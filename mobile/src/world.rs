@@ -137,9 +137,9 @@ impl Batch {
                 let start=self.indices.len() as u32;
                 for (j,p) in f.points.iter().enumerate() {
                     let [u,v]=f.uvs.get(j).copied().unwrap_or_default();
+                    let [joints,weights]=f.skin.get(j).copied().unwrap_or_default();
                     self.points.push(Vertex {position:*p,colour:f.normals.get(j).copied().unwrap_or([0.,0.,1.]),
-                        surface:{let [joints,weights]=f.skin.get(j).copied().unwrap_or_default();
-                            [u,v,f32::from_bits(joints),f32::from_bits(weights)]}});
+                        uv:[u,v],joints,weights});
                 }
                 for tri in f.indices.chunks_exact(3) {
                     if tri.iter().all(|i| (*i as usize)<f.points.len()) {
@@ -290,7 +290,9 @@ impl World {
                 let drawn=if m.rigged && owner.is_some() {
                     let (a,mut anchor) = owner.unwrap_or_default();
                     let Some(&actor)=actors.get(&a) else {continue};
+                    if let Some(skin)=&m.overrides {out.motion.override_joints(actor,sculpt.texture,skin);}
                     look.palette=out.motion.bind(actor,m.bind.clone(),Mat4::IDENTITY);
+                    if look.palette==0. {continue;}
                     anchor.p-=origin;
                     if priority==0 { anchor = own_pose; }
                     out.draw(net,&mut self.images,m,anchor,Vec3::ONE,&look,budget)

@@ -24,7 +24,12 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     private Dialog overlay;
     private AlertDialog form;
     private Button action, view;
-    boolean first,stats=true;
+    boolean first,stats=true,basic;
+    void basic(boolean value){
+        basic=value;
+        command(7,value?"1":"0");
+        getPreferences(MODE_PRIVATE).edit().putBoolean("basic",value).apply();
+    }
     static native String panel(int page);
     static native boolean command(int kind,String value);
     private FrameLayout root;
@@ -38,8 +43,16 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     private String statusLabel="";
     private boolean isThor(){
         String id=(Build.MODEL+" "+Build.PRODUCT+" "+Build.DEVICE).toLowerCase(java.util.Locale.ROOT);
-        return id.contains("thor") && (id.contains("ayn") || Build.MANUFACTURER.equalsIgnoreCase("ayn")
-            || Build.BRAND.equalsIgnoreCase("ayn") || Build.MODEL.equalsIgnoreCase("thor"));
+        return id.contains("thor");
+    }
+    private boolean hidden;
+    private boolean bottomCandidate(Display d){
+        Display.Mode mode=d.getMode();
+        int w=mode.getPhysicalWidth(),h=mode.getPhysicalHeight();
+        // Avoid routing chat to widescreen monitors attached to the handheld.
+        boolean compact=Math.max(w,h)*4<=Math.min(w,h)*5;
+        return d.getDisplayId()!=Display.DEFAULT_DISPLAY && compact &&
+            (isThor() || Build.MANUFACTURER.equalsIgnoreCase("ayn") || Build.BRAND.equalsIgnoreCase("ayn"));
     }
     boolean online(){return phase==3;}
     String statusText(){return statusLabel;}
@@ -74,17 +87,23 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         java.util.List<Display> result=new java.util.ArrayList<>();
         for(Display d:displays.getDisplays()){
             if(d.getDisplayId()==primary || !d.isValid() || d.getState()==Display.STATE_OFF)continue;
-            if((d.getFlags()&Display.FLAG_PRESENTATION)!=0 || isThor())result.add(d);
+            result.add(d);
         }
         return result;
     }
     void hideMenu(){
-        reset();
-        if(menu!=null && lower==null){
-            menu.open(0);
-            root.removeView(menu);
-            menu=null;
+        hidden=true;
+        detach();
+    }
+    void lowerMenu(){
+        java.util.List<Display> available=screens();
+        if(available.isEmpty()){
+            Toast.makeText(this,R.string.no_display,Toast.LENGTH_SHORT).show();
+            return;
         }
+        for(Display d:available)if(bottomCandidate(d)){route(d.getDisplayId());return;}
+        if(available.size()==1){route(available.get(0).getDisplayId());return;}
+        menu.open(6);
     }
     private void showMenu(){
         reset();
@@ -93,15 +112,17 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         root.addView(menu,new FrameLayout.LayoutParams(-1,-1));
     }
     private void toggleMenu(){
-        if(lower!=null){preference=-1;detach();showMenu();}
-        else if(menu!=null)hideMenu();
-        else showMenu();
+        if(lower!=null && lower.isShowing()){menu.open(0);return;}
+        if(menu!=null){hideMenu();return;}
+        hidden=false;
+        attachScreen(true);
     }
     int routeChoice(){return preference;}
     void route(int target){
+        hidden=false;
         preference=target;
         // Display IDs are temporary. Only remember main-screen or automatic routing.
-        if(target<0)getPreferences(MODE_PRIVATE).edit().putInt("screen",target).apply();
+        getPreferences(MODE_PRIVATE).edit().putInt("screen",target<0?target:-2).apply();
         attachScreen(true);
     }
     private void detach(){
@@ -110,16 +131,17 @@ public final class ViewerActivity extends NativeActivity implements InputManager
             Presentation old=lower;
             lower=null;menu=null;
             old.dismiss();
-        }else hideMenu();
+        }else if(menu!=null){
+            menu.open(0);root.removeView(menu);menu=null;
+        }
         chrome();
     }
     private void attachScreen(boolean explicit){
-        if(!active)return;
+        if(!active || hidden)return;
         Display chosen=null;
         for(Display d:screens()){
             if(preference==d.getDisplayId()){chosen=d;break;}
-            if(preference==-2 && isThor() && d.getDisplayId()!=Display.DEFAULT_DISPLAY
-                && (d.getFlags()&Display.FLAG_SECURE)!=0
+            if(preference==-2 && bottomCandidate(d)
                 && (chosen==null || d.getDisplayId()<chosen.getDisplayId()))chosen=d;
         }
         if(menu!=null && !explicit)menu.displaysChanged();
@@ -144,7 +166,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
                     return super.dispatchKeyEvent(e);
                 }
             };
-            p.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            if((chosen.getFlags()&Display.FLAG_SECURE)!=0)p.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
             p.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             MenuPanel panel=new MenuPanel(p.getContext(),this,true);
             p.setContentView(panel);
@@ -175,7 +197,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     public void onDisplayAdded(int id){attachScreen(false);}
     public void onDisplayChanged(int id){attachScreen(false);}
     public void onDisplayRemoved(int id){
-        if(preference==id)preference=-1;
+        if(preference==id)preference=-2;
         attachScreen(false);
     }
     private TextView label;
@@ -290,6 +312,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         menuButton=new Button(this);
         menuButton.setText(R.string.menu);
         menuButton.setOnClickListener(v->toggleMenu());
+        menuButton.setOnLongClickListener(v->{route(-1);return true;});
         for(Button b:new Button[]{view,menuButton,action}){
             b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(pad,0,pad,0);b.setTextSize(12);
         }
@@ -368,6 +391,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     @Override protected void onResume() {
         super.onResume();
         active=true;
+        basic(getPreferences(MODE_PRIVATE).getBoolean("basic",false));
         displays.registerDisplayListener(this,main);
         attachScreen(false);
         getSystemService(InputManager.class).registerInputDeviceListener(this,main);

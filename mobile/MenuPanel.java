@@ -44,7 +44,9 @@ final class MenuPanel extends LinearLayout {
         title.setSingleLine();
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         header.addView(title,new LayoutParams(0,-2,1));
-        if (!second) header.addView(button(R.string.close_menu,v->host.hideMenu()));
+        if(!second && !host.screens().isEmpty())
+            header.addView(button(R.string.lower_menu,v->host.lowerMenu()));
+        header.addView(button(R.string.close_menu,v->host.hideMenu()));
         addView(header,new LayoutParams(-1,dp(50)));
         scroll=new ScrollView(c);
         scroll.setFillViewport(true);
@@ -140,8 +142,7 @@ final class MenuPanel extends LinearLayout {
     boolean back() {
         if(selected!=null) {selected=null;rendered=null;tick();return true;}
         if(page!=0){open(0);return true;}
-        if(!second){host.hideMenu();return true;}
-        return false;
+        host.hideMenu();return true;
     }
     void open(int next) {
         if(footer!=null) {
@@ -233,6 +234,10 @@ final class MenuPanel extends LinearLayout {
                 stats.setText(R.string.stats_toggle);stats.setTextColor(INK);stats.setMinHeight(dp(48));
                 stats.setChecked(host.stats);
                 stats.setOnCheckedChangeListener((b,on)->host.stats(on));line(stats);
+                Switch basic=new Switch(c);
+                basic.setText(R.string.basic_motion);basic.setTextColor(INK);basic.setMinHeight(dp(48));
+                basic.setChecked(host.basic);
+                basic.setOnCheckedChangeListener((b,on)->host.basic(on));line(basic);
                 notice(R.string.menu_display);
                 screenOption(-1,str(R.string.main_display));
                 screenOption(-2,str(R.string.automatic));

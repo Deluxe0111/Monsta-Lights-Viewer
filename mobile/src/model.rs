@@ -9,7 +9,7 @@ macro_rules! character {
 
 pub type Bindings=std::sync::Arc<Vec<(usize,Mat4)>>;
 pub struct Face {
-    pub skin:Vec<[u32;2]>,
+    pub skin:Vec<[[u8;4];2]>,
     pub points: Vec<[f32;3]>,
     pub normals: Vec<[f32;3]>,
     pub uvs: Vec<[f32;2]>,
@@ -20,6 +20,7 @@ pub struct Model {
     pub faces: Vec<Face>,
     pub rigged: bool,
     pub bind:Bindings,
+    pub overrides:Option<SkinInfo>,
 }
 
 impl Model {
@@ -33,10 +34,10 @@ static SKELETON: LazyLock<Option<Skeleton>> = LazyLock::new(||
 
 pub fn skeleton()->&'static Skeleton { SKELETON.as_ref().expect("packaged skeleton") }
 
-fn pack(j:[u8;4],weights:[f32;4])->[u32;2] {
+fn pack(j:[u8;4],weights:[f32;4])->[[u8;4];2] {
     let sum=weights.iter().sum::<f32>();
     let w=weights.map(|v|(v*255./sum.max(0.00001)).round() as u8);
-    [u32::from_le_bytes(j),u32::from_le_bytes(w)]
+    [j,w]
 }
 
 // Lower the arms from the reference T-pose with the same shoulder transform
@@ -58,7 +59,7 @@ pub fn rest_pose(sk:&Skeleton, index:usize) -> Mat4 {
 
 // LLM weights index adjacent entries in the depth-first render list.
 // See aurora-viewer/src/scene/avatar.rs render_list and llm_skin.
-fn pose_body(m:&mut aurora_assets::LlmMesh,skin:&mut Vec<[u32;2]>) {
+fn pose_body(m:&mut aurora_assets::LlmMesh,skin:&mut Vec<[[u8;4];2]>) {
     let Some(sk) = SKELETON.as_ref() else { return };
     let Some(root) = sk.find("mPelvis") else { return };
     let pelvis = sk.joints[root].world_position();
@@ -132,7 +133,7 @@ pub fn body(values:&[u8])->Model {
     let sk=skeleton();
     let origin=Mat4::from_translation(sk.joints[sk.find("mPelvis").unwrap()].world_position());
     let bind=sk.joints.iter().enumerate().map(|(i,j)|(i,j.world.inverse()*origin)).collect();
-    Model {faces,rigged:true,bind:std::sync::Arc::new(bind)}
+    Model {faces,rigged:true,overrides:None,bind:std::sync::Arc::new(bind)}
 }
 
 pub fn prim(params: &aurora_prim::VolumeParams,lod:u8) -> Model {
@@ -145,21 +146,22 @@ pub fn prim(params: &aurora_prim::VolumeParams,lod:u8) -> Model {
 // Keep bind-space data shared between wearers. The GPU applies each wearer's palette.
 pub fn imported(faces: Vec<MeshFace>, skin: Option<SkinInfo>) -> Model {
     let rig=&crate::motion::RIG;
-    let bind:Vec<_>=skin.as_ref().map(|s|s.joint_names.iter().take(256).enumerate().map(|(i,name)| {
+    let bind:Vec<_>=skin.as_ref().map(|s|s.joint_names.iter().take(s.inverse_bind.len().min(256)).enumerate().map(|(i,name)| {
         (*rig.names.get(name).unwrap_or(&rig.pelvis),s.bind_pose(i).unwrap_or(s.bind_shape))
     }).collect()).unwrap_or_default();
     let mut rigged=false;
     let faces=faces.into_iter().map(|f| {
         let mut skin=Vec::new();
-        if !bind.is_empty() && !f.weights.is_empty() {
+        if !bind.is_empty() && !f.positions.is_empty() && f.weights.len()==f.positions.len() && f.joints.len()==f.positions.len() {
             rigged=true;
             for (j,w) in f.joints.iter().zip(&f.weights) {
-                skin.push(pack(j.map(|index|if (index as usize)<bind.len(){index}else{0}),*w));
+                skin.push(pack(j.map(|index|index.min((bind.len()-1) as u8)),*w));
             }
         }
         Face {skin,points:f.positions,uvs:f.uvs,normals:f.normals,indices:f.indices}
     }).collect();
-    Model {faces,rigged,bind:std::sync::Arc::new(bind)}
+    let overrides=skin.filter(|s|!s.alt_inverse_bind.is_empty());
+    Model {faces,rigged,overrides,bind:std::sync::Arc::new(bind)}
 }
 
 #[test]
