@@ -60,7 +60,7 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_status(env:J
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_connect(
-    mut env:JNIEnv, _:JClass, user:JString, secret:JCharArray, code:JString, install:JString, version:JString,
+    mut env:JNIEnv, _:JClass, user:JString, secret:JCharArray, code:JString, install:JString, version:JString, restore:u8,
 ) {
     let Ok(len) = env.get_array_length(&secret) else { return };
     if !(1..=1024).contains(&len) { return; }
@@ -84,5 +84,5 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_connect(
         id0: format!("{:x}", md5::compute(format!("id0:{seed}"))),
         last_exec: Default::default(), platform: Platform { version: version.into(), name: "Android".into() },
         accepted_next_servers: Vec::new(),
-    });
+    },restore!=0);
 }

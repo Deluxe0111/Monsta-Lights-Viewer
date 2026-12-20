@@ -1,4 +1,4 @@
-//! Convert a bounded set of nearby scene nodes into one indexed mobile draw.
+//! Convert a bounded set of nearby scene nodes into indexed instanced draws.
 use crate::surface::{Used, Images, Paint};
 use aurora_assets::material::PbrOverride;
 use uuid::Uuid;
@@ -17,6 +17,7 @@ pub struct Node {
     pub volume: VolumeParams,
     pub te: Option<Arc<TextureEntry>>,
     pub point: u8,
+    pub item: Option<Uuid>,
     pub materials: Vec<(u8,Uuid)>,
     pub id: Uuid,
 }
@@ -26,9 +27,14 @@ impl Node {
         if !o.is_avatar() && o.pcode != LL_PCODE_VOLUME { return None; }
         if !o.position.is_finite() || !o.rotation.is_finite() || !o.scale.is_finite() { return None; }
         Some(Self {position:o.position,rotation:o.rotation,parent:o.parent_id,avatar:o.is_avatar(),
-            point:o.attachment_point(),id:o.full_id,materials:o.extra.render_materials,size:o.scale,volume:o.volume,te:o.texture_entry})
+            item:o.name_value("AttachItemID").and_then(|s|s.trim().parse().ok()),point:o.attachment_point(),id:o.full_id,materials:o.extra.render_materials,size:o.scale,volume:o.volume,te:o.texture_entry})
     }
 }
+
+pub const RANGE:f32=96.;
+pub type Instance = [[f32;4];6];
+pub type Draw = (std::ops::Range<u32>,std::ops::Range<u32>,bool);
+type Key = (bool,Uuid,usize,usize);
 
 #[derive(Default)]
 pub struct Batch {
@@ -36,7 +42,10 @@ pub struct Batch {
     pub cached: usize,
     pub points: Vec<Vertex>,
     pub indices: Vec<u32>,
-    pub self_end: u32,
+    pub instances: Vec<Instance>,
+    pub draws: Vec<Draw>,
+    groups: HashMap<Key,(std::ops::Range<u32>,Vec<Instance>)>,
+    work:usize,
     pub loaded: usize,
     pub total: usize,
     pub avatars: usize,
@@ -72,15 +81,19 @@ struct Surface<'a> {
     bakes: Option<&'a TextureEntry>,
     overrides: Option<&'a HashMap<u8,PbrOverride>>,
     body: bool,
-    limit: usize,
+    own:bool,
+    geometry:(Uuid,usize),
 }
 
 impl Batch {
-    fn draw(&mut self, net:&NetClient, images:&mut Images, model:&Model, pose:Pose, scale:Vec3, look:&Surface) {
+    fn draw(&mut self, net:&NetClient, images:&mut Images, model:&Model, pose:Pose, scale:Vec3, look:&Surface, budget:&mut (usize,usize)) -> bool {
+        let mut drawn=false;
         let scale = scale.clamp(Vec3::splat(0.001),Vec3::splat(256.));
         for (i,f) in model.faces.iter().enumerate() {
-            if f.indices.is_empty() || self.points.len()+f.points.len()>look.limit ||
-                self.indices.len()+f.indices.len()>look.limit*4 { continue; }
+            if f.indices.is_empty() || self.work+f.indices.len()>9_000_000 { continue; }
+            let key=(look.own,look.geometry.0,look.geometry.1,i);
+            if !self.groups.contains_key(&key) &&
+                (f.points.len()>budget.0 || f.indices.len()>budget.1 || self.groups.len()>=4096) { continue; }
             let mat = look.node.and_then(|n|n.materials.iter().find(|(face,_)| *face as usize==i).map(|x|x.1));
             let ov = look.overrides.and_then(|v|v.get(&(i as u8)));
             let paint = if look.body {
@@ -93,22 +106,50 @@ impl Batch {
             } else { Paint::legacy(Default::default()) };
             if paint.hidden { continue; }
             let colour = if look.body && paint.layer==0 { Vec3::new(0.48,0.51,0.60) } else { paint.colour };
-            let base = self.points.len() as u32;
-            for (j,p) in f.points.iter().enumerate() {
-                let normal = Vec3::from_array(f.normals.get(j).copied().unwrap_or([0.,0.,1.]));
-                let normal = (pose.q * (normal/scale)).normalize_or_zero();
-                let light = if paint.fullbright {1.} else {
-                    0.48 + 0.43*normal.dot(Vec3::new(-0.45,-0.6,0.66)).max(0.) + 0.09*normal.z
-                };
-                self.points.push(Vertex {position:(pose.p + pose.q*(Vec3::from_array(*p)*scale)).to_array(),
-                    surface:paint.uv(f.uvs.get(j).copied().unwrap_or_default()),
-                    colour:(colour*light).to_array()});
-            }
-            for tri in f.indices.chunks_exact(3) {
-                if tri.iter().all(|i| (*i as usize)<f.points.len()) {
-                    self.indices.extend(tri.iter().map(|i| base+u32::from(*i)));
+            let [u,v,layer,cutoff]=paint.uv([0.,0.]);
+            let a=paint.uv([1.,0.]);
+            let b=paint.uv([0.,1.]);
+            let instance=[
+                pose.p.extend(if paint.fullbright {2.} else {1.}).to_array(),
+                pose.q.to_array(), scale.extend(layer).to_array(), colour.extend(cutoff).to_array(),
+                [a[0]-u,b[0]-u,u,0.],[a[1]-v,b[1]-v,v,0.],
+            ];
+            let group=self.groups.entry(key).or_insert_with(|| {
+                budget.0-=f.points.len();
+                budget.1-=f.indices.len();
+                let base=self.points.len() as u32;
+                let start=self.indices.len() as u32;
+                for (j,p) in f.points.iter().enumerate() {
+                    let [u,v]=f.uvs.get(j).copied().unwrap_or_default();
+                    self.points.push(Vertex {position:*p,colour:f.normals.get(j).copied().unwrap_or([0.,0.,1.]),
+                        surface:[u,v,0.,0.]});
                 }
+                for tri in f.indices.chunks_exact(3) {
+                    if tri.iter().all(|i| (*i as usize)<f.points.len()) {
+                        self.indices.extend(tri.iter().map(|i| base+u32::from(*i)));
+                    }
+                }
+                (start..self.indices.len() as u32,Vec::new())
+            });
+            if !group.0.is_empty() {
+                group.1.push(instance);
+                self.work+=f.indices.len();
+                drawn=true;
             }
+        }
+        drawn
+    }
+
+    fn finish(&mut self) {
+        // Instance zero is reserved for the offline plaza.
+        self.instances.push(Default::default());
+        let mut groups:Vec<_>=self.groups.drain().collect();
+        groups.sort_unstable_by_key(|(_,g)|g.0.start);
+        for ((own,_,_,_),(indices,items)) in groups {
+            if items.is_empty() { continue; }
+            let start=self.instances.len() as u32;
+            self.instances.extend(items);
+            self.draws.push((indices,start..self.instances.len() as u32,own));
         }
     }
 }
@@ -140,71 +181,81 @@ impl World {
             let Some((pose,owner)) = resolve(&self.nodes,id,0) else { continue };
             let own = owner.is_some_and(|(a,_)| Some(a)==local);
             let distance = (owner.map_or(pose.p,|(_,p)|p.p)-origin).length_squared();
-            if !distance.is_finite() || distance > 48.*48. { continue; }
-            let priority = if own {0} else if n.avatar {1} else {2};
-            let direction = pose.p-origin;
-            let extent = n.size.max_element().clamp(0.25,20.);
-            let behind = direction.dot(body*Vec3::X) < -3.35-extent;
-            let score = (1.+distance)/(extent*extent) * if behind {8.} else {1.};
+            let extent=n.size.abs().max_element().clamp(0.25,64.);
+            let radius=if owner.is_some() {2.} else {extent*0.87};
+            if !distance.is_finite() || distance>(RANGE+radius).powi(2) { continue; }
+            let forward=(pose.p-origin).dot(body*Vec3::X)+3.35;
+            // Leave a wide margin for turning and the third-person boom.
+            if owner.is_none() && distance>64. && forward < -radius { continue; }
+            let priority=if own {0} else if n.avatar {1} else if owner.is_some() {2} else {3};
+            let score=if owner.is_some() {distance} else {
+                let peripheral=forward+radius<distance.sqrt()*0.44;
+                (1.+distance)/(extent*extent)*if peripheral {12.} else {1.}
+            };
             queue.push((priority,score,id,pose,owner));
         }
         queue.sort_unstable_by(|a,b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
         let own_pose = Pose { p:Vec3::ZERO,q:body };
         let bakes = |id:u32| self.nodes.get(&id).and_then(|avatar|
             self.appearances.get(&avatar.id).or(avatar.te.as_ref()).map(|te|te.as_ref()));
-        let own = Surface {node:None,bakes:local.and_then(bakes),overrides:None,body:true,limit:120_000};
-        out.draw(net,&mut self.images,&model::BODY,own_pose,Vec3::ONE,&own);
-        out.self_end = out.indices.len() as u32;
+        let mut mine=(175_000,950_000);
+        let mut others=(220_000,1_200_000);
+        let mut room=(320_000,1_700_000);
+        let mut visible=Vec::new();
+        let own = Surface {node:None,bakes:local.and_then(bakes),overrides:None,body:true,own:true,geometry:(Uuid::nil(),0)};
+        out.draw(net,&mut self.images,&model::BODY,own_pose,Vec3::ONE,&own,&mut mine);
         let mut generated = 0;
-        for (priority,_,id,mut pose,owner) in queue.into_iter().take(3000) {
+        for (priority,_,id,mut pose,owner) in queue.into_iter().take(6000) {
             let n = &self.nodes[&id];
             pose.p -= origin;
             if n.avatar {
                 if priority!=0 {
                     out.avatars+=1;
                     if out.avatars<=12 {
-                        let other=Surface {node:None,bakes:bakes(id),overrides:None,body:true,limit:195_000};
-                        out.draw(net,&mut self.images,&model::BODY,pose,Vec3::ONE,&other);
+                        let other=Surface {node:None,bakes:bakes(id),overrides:None,body:true,own:false,geometry:(Uuid::nil(),0)};
+                        out.draw(net,&mut self.images,&model::BODY,pose,Vec3::ONE,&other,&mut others);
+                        visible.push(id);
                     }
                 }
                 continue;
             }
-            // Reserve most geometry for the room, even when a single attachment
-            // is denser than all of the surrounding architecture.
-            let look=Surface {
+            if priority==2 && !owner.is_some_and(|(a,_)|visible.contains(&a)) { continue; }
+            let budget=match priority {0=>&mut mine,2=>&mut others,_=>&mut room};
+            let mut look=Surface {
                 node:Some(n),bakes:owner.and_then(|(a,_)|bakes(a)),
-                overrides:self.overrides.get(&id),body:false,
-                limit:if priority==0 {120_000} else if owner.is_some() {310_000} else {540_000},
+                overrides:self.overrides.get(&id),body:false,own:priority==0,
+                geometry:(Uuid::nil(),0),
             };
-            let before=out.indices.len();
             if let Some(sculpt) = n.volume.sculpt {
                 if !sculpt.is_mesh() { continue; }
+                look.geometry=(sculpt.texture,0);
                 out.total+=1;
-                let far=owner.is_none() && pose.p.length_squared()>100. && n.size.max_element()<5.;
+                let far=owner.is_none() && pose.p.length_squared()>(n.size.max_element()*3.).max(8.).powi(2);;
                 let Some(m) = self.stream.get(net,sculpt.texture,far) else { continue };
                 out.cached+=1;
-                if m.rigged && owner.is_some() {
+                let drawn=if m.rigged && owner.is_some() {
                     let (_,mut anchor) = owner.unwrap_or_default();
                     anchor.p-=origin;
                     if priority==0 { anchor = own_pose; }
-                    out.draw(net,&mut self.images,m,anchor,Vec3::ONE,&look);
+                    out.draw(net,&mut self.images,m,anchor,Vec3::ONE,&look,budget)
                 } else {
-                    out.draw(net,&mut self.images,m,pose,n.size,&look);
-                }
-                if out.indices.len()>before { out.loaded+=1; }
+                    out.draw(net,&mut self.images,m,pose,n.size,&look,budget)
+                };
+                if drawn { out.loaded+=1; }
             } else {
                 let index = if let Some(i) = self.prims.iter().position(|(v,_)| *v==n.volume) { i }
                 else {
                     if generated>=32 { continue; }
-                    if self.prims.len()>=384 { self.prims.remove(0); }
                     generated+=1;
                     self.prims.push((n.volume,model::prim(&n.volume)));
                     self.prims.len()-1
                 };
-                out.draw(net,&mut self.images,&self.prims[index].1,pose,n.size,&look);
+                look.geometry.1=index+1;
+                out.draw(net,&mut self.images,&self.prims[index].1,pose,n.size,&look,budget);
             }
-            if priority==0 { out.self_end = out.indices.len() as u32; }
         }
+        self.prims.drain(..self.prims.len().saturating_sub(384));
+        out.finish();
         out
     }
 }
@@ -214,7 +265,7 @@ mod tests {
     use super::*;
     fn node(parent:u32,position:Vec3) -> Node {
         Node {parent,position,rotation:Quat::IDENTITY,avatar:false,size:Vec3::ONE,
-            volume:aurora_prim::RawShape::default().to_params(),point:0,te:None,id:Uuid::nil(),materials:Vec::new()}
+            volume:aurora_prim::RawShape::default().to_params(),point:0,item:None,te:None,id:Uuid::nil(),materials:Vec::new()}
     }
     #[test]
     fn links_rotate_without_scaling_and_cycles_stop() {
@@ -237,11 +288,16 @@ mod tests {
         let mut pillar = node(0,Vec3::Y*5.);
         pillar.volume = aurora_prim::RawShape { path_curve: 0x10,profile_curve: 0,
             path_scale_x:100,path_scale_y:100,..Default::default() }.to_params();
+        let mut distant=node(0,Vec3::Y*85.);
+        distant.volume=pillar.volume.clone();
+        w.nodes.insert(4,distant);
         w.nodes.insert(3,pillar);
         let net = NetClient::new_mobile().unwrap();
         let result = w.build(&net,Vec3::ZERO,None,0.);
         assert_eq!(result.avatars,1);
-        assert!(result.self_end>0 && result.indices.len() > result.self_end as usize*2);
+        assert!(result.draws.iter().any(|d|d.2));
+        assert!(result.draws.iter().any(|d|!d.2 && d.1.len()==2));
+        assert!(result.instances.iter().any(|v|v[0][1]==85.));
         assert!(result.indices.iter().all(|i| (*i as usize)<result.points.len()));
         assert!(result.points.iter().all(|p| p.position.iter().all(|x| x.is_finite())));
     }

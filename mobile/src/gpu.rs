@@ -18,7 +18,8 @@ pub struct Gpu {
     vertices: w::Buffer,
     count: u32,
     indices: Option<w::Buffer>,
-    indexed: Option<(u32,u32)>,
+    indexed: Option<Vec<crate::world::Draw>>,
+    instances:w::Buffer,
 }
 
 impl Gpu {
@@ -42,7 +43,8 @@ impl Gpu {
         let vertices = device.create_buffer_init(&w::util::BufferInitDescriptor {
             label: Some("Plaza"), contents: bytemuck::cast_slice(&mesh), usage: w::BufferUsages::VERTEX | w::BufferUsages::COPY_DST,
         });
-        Ok(Self {
+        let instances=instance_buffer(&device,1);
+        Ok(Self { instances,
             surface, device, queue, config, depth: None, pipeline, camera,
             group, textures, uploaded:vec![std::sync::Weak::new();LAYERS], vertices, indices: None, indexed: None, count: mesh.len() as u32,
         })
@@ -64,8 +66,13 @@ impl Gpu {
             *last=Arc::downgrade(p);
         }
         self.replace(&scene.points);
-        self.indexed = Some((scene.self_end,scene.indices.len() as u32));
+        self.indexed = Some(scene.draws.clone());
         if scene.indices.is_empty() { return; }
+        let transforms:&[u8]=bytemuck::cast_slice(&scene.instances);
+        if self.instances.size()<transforms.len() as u64 {
+            self.instances=instance_buffer(&self.device,scene.instances.len().next_power_of_two());
+        }
+        self.queue.write_buffer(&self.instances,0,transforms);
         let data: &[u8] = bytemuck::cast_slice(&scene.indices);
         if self.indices.as_ref().is_none_or(|b| b.size() < data.len() as u64) {
             self.indices = Some(self.device.create_buffer(&w::BufferDescriptor {
@@ -130,11 +137,13 @@ impl Gpu {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.group, &[]);
             pass.set_vertex_buffer(0, self.vertices.slice(..));
-            if let Some((own,end)) = self.indexed {
+            pass.set_vertex_buffer(1,self.instances.slice(..));
+            if let Some(draws) = &self.indexed {
                 if let Some(buffer) = &self.indices {
                     pass.set_index_buffer(buffer.slice(..),w::IndexFormat::Uint32);
-                    let start = if first { own } else { 0 };
-                    if start < end { pass.draw_indexed(start..end,0,0..1); }
+                    for (indices,instances,own) in draws {
+                        if !(first && *own) { pass.draw_indexed(indices.clone(),0,instances.clone()); }
+                    }
                 }
             } else { pass.draw(0..self.count, 0..1); }
         }
@@ -152,6 +161,13 @@ fn mobile_shader_validates() {
     assert_eq!(std::mem::size_of::<Vertex>(),40);
 }
 
+fn instance_buffer(device:&w::Device,n:usize)->w::Buffer {
+    device.create_buffer(&w::BufferDescriptor {
+        label:Some("Face instances"),size:(n*std::mem::size_of::<crate::world::Instance>()) as u64,
+        usage:w::BufferUsages::VERTEX | w::BufferUsages::COPY_DST,mapped_at_creation:false,
+    })
+}
+
 fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,w::Buffer,w::Texture,w::BindGroup) {
         let shader = device.create_shader_module(w::include_wgsl!("plaza.wgsl"));
         let pipeline = device.create_render_pipeline(&w::RenderPipelineDescriptor {
@@ -162,6 +178,10 @@ fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,
                     array_stride: std::mem::size_of::<Vertex>() as u64,
                     step_mode: w::VertexStepMode::Vertex,
                     attributes: &w::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4],
+                },w::VertexBufferLayout {
+                    array_stride:std::mem::size_of::<crate::world::Instance>() as u64,
+                    step_mode:w::VertexStepMode::Instance,
+                    attributes:&w::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4,8=>Float32x4],
                 }],
             },
             fragment: Some(w::FragmentState {
@@ -230,6 +250,10 @@ fn textured_triangle_readback() {
     let buffer=device.create_buffer_init(&w::util::BufferInitDescriptor {
         label:None,contents:bytemuck::cast_slice(&vertices),usage:w::BufferUsages::VERTEX,
     });
+    let instances=instance_buffer(&device,2);
+    let live:crate::world::Instance=[[0.,0.,0.,2.],[0.,0.,0.,1.],[1.,1.,1.,3.],[1.,1.,1.,0.25],
+        [1.,0.,0.,0.],[0.,1.,0.,0.]];
+    queue.write_buffer(&instances,0,bytemuck::cast_slice(&[crate::world::Instance::default(),live]));
     let size=w::Extent3d{width:4,height:4,depth_or_array_layers:1};
     let image=|format,usage| device.create_texture(&w::TextureDescriptor {
         label:None,size,mip_level_count:1,sample_count:1,dimension:w::TextureDimension::D2,
@@ -255,7 +279,11 @@ fn textured_triangle_readback() {
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0,&group,&[]);
         pass.set_vertex_buffer(0,buffer.slice(..));
+        pass.set_vertex_buffer(1,instances.slice(..));
+        pass.set_scissor_rect(0,0,2,4);
         pass.draw(0..3,0..1);
+        pass.set_scissor_rect(2,0,2,4);
+        pass.draw(0..3,1..2);
     }
     encoder.copy_texture_to_buffer(target.as_image_copy(),w::TexelCopyBufferInfo {
         buffer:&output,layout:w::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(256),rows_per_image:Some(4)},
@@ -266,5 +294,6 @@ fn textured_triangle_readback() {
     let _=device.poll(w::Maintain::Wait);
     rx.recv().unwrap().unwrap();
     let pixels=output.slice(..).get_mapped_range();
+    assert_eq!(&pixels[..4],&pixels[12..16]);
     for (actual,want) in pixels[..4].iter().zip(expected) { assert!(actual.abs_diff(want)<=2,"pixel {:?}",&pixels[..4]); }
 }

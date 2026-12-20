@@ -15,7 +15,7 @@ import java.util.UUID;
 public final class ViewerActivity extends NativeActivity implements InputManager.InputDeviceListener {
     static { System.loadLibrary("monsta"); }
     private static native void input(int kind, int id, float x, float y, float z, float w);
-    private static native void connect(String user, char[] secret, String code, String install, String version);
+    private static native void connect(String user, char[] secret, String code, String install, String version, boolean restore);
     private static native String status();
     private static native void logout();
 
@@ -154,6 +154,10 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         TextView warning = new TextView(this);
         warning.setText(R.string.warning);
         body.addView(warning);
+        android.widget.CheckBox restore = new android.widget.CheckBox(this);
+        restore.setText(R.string.restore);
+        restore.setSaveEnabled(false);
+        body.addView(restore);
         EditText name = field(R.string.username,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,body);
         EditText pass = field(R.string.password,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD,body);
         EditText code = field(R.string.mfa,InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD,body);
@@ -176,7 +180,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
             }
             char[] secret = new char[pass.length()];
             pass.getText().getChars(0,secret.length,secret,0);
-            try { connect(user,secret,code.getText().toString(),install,Build.VERSION.RELEASE); }
+            try { connect(user,secret,code.getText().toString(),install,Build.VERSION.RELEASE,restore.isChecked()); }
             finally { Arrays.fill(secret,'\0'); form.dismiss(); }
             last = "";
             main.removeCallbacks(refresh);

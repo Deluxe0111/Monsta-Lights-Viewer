@@ -1,3 +1,4 @@
+mod outfit;
 mod surface;
 mod model;
 mod stream;

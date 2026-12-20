@@ -40,4 +40,5 @@
         <item>L27 · Last location unavailable.</item>
         <item>L28 · Grid declined login.</item>
     </string-array>
+    <string name="restore">Refresh appearance and wear missing Current Outfit attachments</string>
 </resources>

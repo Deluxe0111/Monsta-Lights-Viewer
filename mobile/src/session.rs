@@ -28,7 +28,7 @@ pub fn state() -> MutexGuard<'static, State> {
 }
 
 
-pub fn start(req: LoginRequest) {
+pub fn start(req: LoginRequest, restore:bool) {
     let mut s = state();
     if (1..=4).contains(&s.phase) { return; }
     s.phase = 1;
@@ -44,7 +44,7 @@ pub fn start(req: LoginRequest) {
     s.input = Default::default();
     drop(s);
     let worker = std::thread::Builder::new().name("grid".into()).spawn(move || {
-        let end = session(req);
+        let end = session(req,restore);
         let mut s = state();
         s.phase = end;
         s.scene = None;
@@ -75,12 +75,12 @@ fn controls(at: Vec3, (v, yaw, pitch): (Vec2, f32, f32)) -> AgentControls {
     AgentControls {
         camera_center: at + Vec3::Z * 0.65,
         camera_at: head * Vec3::X, camera_left: head * Vec3::Y, camera_up: head * Vec3::Z,
-        body_rotation: body, head_rotation: head, control_flags: flags, far: 48.,
+        body_rotation: body, head_rotation: head, control_flags: flags, far: crate::world::RANGE,
         ..Default::default()
     }
 }
 
-fn session(req: LoginRequest) -> i32 {
+fn session(req: LoginRequest, restore:bool) -> i32 {
     let net = match NetClient::new_mobile() {
         Ok(net) => net,
         Err(NetError::Io(_)) => return 12,
@@ -96,6 +96,7 @@ fn session(req: LoginRequest) -> i32 {
     let mut local = None;
     let mut position = None;
     let mut names: HashMap<u64,String> = HashMap::new();
+    let mut outfit:Option<crate::outfit::Restore>=None;
     let mut world = crate::world::World::default();
     let mut last_yaw = f32::NAN;
     let mut bases = HashMap::new();
@@ -119,6 +120,25 @@ fn session(req: LoginRequest) -> i32 {
                 if let Some(at) = crate::world::agent_position(&world.nodes,id) { position=Some(at); }
             }
             if let Some(origin) = position {
+                if let (Some(id),Some(r))=(local,outfit.as_mut()) {
+                    if r.started.is_none() && world.stream.base.is_some() {
+                        r.started=Some(Instant::now());
+                        net.send(NetCommand::FetchInventory {folders:vec![r.folder],owner:r.agent,library:false});
+                    }
+                    if r.started.is_some_and(|t|t.elapsed().as_secs()>=12) {
+                        let worn:std::collections::HashSet<_>=world.nodes.values()
+                            .filter(|n|n.parent==id).filter_map(|n|n.item).collect();
+                        // A simulator-reported attachment may still be in transit.
+                        let settled=r.expected.iter().all(|obj|world.nodes.values().any(|n|n.parent==id && n.id==*obj));
+                        if settled || r.started.is_some_and(|t|t.elapsed().as_secs()>30) {
+                            let plan=outfit.take().unwrap();
+                            if settled {
+                                let list=plan.missing(&worn);
+                                if !list.is_empty() { net.send(NetCommand::RezAttachments(list)); }
+                            }
+                        }
+                    }
+                }
                 let (input,first) = { let s = state(); (s.input,s.first) };
                 let mut c = controls(origin, input);
                 c.camera_center = origin + crate::controls::eye_offset(c.camera_at, first);
@@ -160,6 +180,11 @@ fn session(req: LoginRequest) -> i32 {
                     else if previous_session { 8 } else { failure_code(&error) };
             }
             NetEvent::LoggedIn(login) => {
+                if restore {
+                    outfit=aurora_net::inventory::parse_skeleton(&login.raw["inventory-skeleton"])
+                        .into_iter().find(|f|f.type_default==46 && !f.id.is_nil())
+                        .map(|f|crate::outfit::Restore::new(login.agent_id,f.id));
+                }
                 agent = Some(login.agent_id);
                 region = Some(login.region_handle());
                 let mut s = state();
@@ -183,7 +208,7 @@ fn session(req: LoginRequest) -> i32 {
                 names.insert(r.handle, r.name.clone());
             }
             NetEvent::MainRegionChanged { handle } if Some(handle) != region => {
-                world.clear(&net);
+                outfit=None; world.clear(&net);
                 local = None;
                 position = None;
                 started = Instant::now();
@@ -197,7 +222,7 @@ fn session(req: LoginRequest) -> i32 {
                 s.phase = 2;
             }
             NetEvent::AgentMovementComplete { handle, position: p, .. } if p.is_finite() => {
-                if region != Some(handle) { world.clear(&net); local = None; }
+                if region != Some(handle) { outfit=None; world.clear(&net); local = None; }
                 region = Some(handle);
                 world.stream.base = bases.get(&handle).cloned();
                 world.images.base = image_bases.get(&handle).cloned();
@@ -219,7 +244,17 @@ fn session(req: LoginRequest) -> i32 {
                 }
                 dirty=true;
             }
+            NetEvent::InventoryContents(folders) => {
+                if let Some(r)=&mut outfit { for f in folders { r.snapshot(&net,f); } }
+            }
+            NetEvent::InventoryItems(items) => {
+                if let Some(r)=&mut outfit { for i in items { r.receive(i); } }
+            }
             NetEvent::Appearance(a) => {
+                if let Some(r)=outfit.as_mut().filter(|r|r.agent==a.avatar_id) {
+                    r.seen_version=r.seen_version.max(a.cof_version);
+                    r.expected=a.attachments.iter().map(|x|x.0).collect();
+                }
                 if let Some(te)=a.texture_entry {
                     if world.appearances.len()<512 { world.appearances.insert(a.avatar_id,te); }
                     dirty=true;
@@ -248,6 +283,7 @@ fn session(req: LoginRequest) -> i32 {
             }
             NetEvent::ObjectsKilled { handle, local_ids } if Some(handle) == region => {
                 for id in local_ids {
+                    if world.nodes.get(&id).is_some_and(|n|Some(n.parent)==local && n.item.is_some()) { outfit=None; }
                     world.nodes.remove(&id);
                     world.overrides.remove(&id);
                     if local==Some(id) { local=None; }

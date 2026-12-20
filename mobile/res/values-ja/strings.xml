@@ -40,4 +40,5 @@
         <item>L27 · 前回の場所を利用できません。</item>
         <item>L28 · ログインを拒否されました。</item>
     </string-array>
+    <string name="restore">外見を更新し、現在の服装に不足しているアタッチメントを装着する</string>
 </resources>

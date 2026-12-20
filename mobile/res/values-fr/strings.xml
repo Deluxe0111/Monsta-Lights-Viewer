@@ -40,4 +40,5 @@
         <item>L27 · Dernier emplacement indisponible.</item>
         <item>L28 · Connexion refusée.</item>
     </string-array>
+    <string name="restore">Actualiser mon apparence et porter les accessoires manquants de ma tenue actuelle</string>
 </resources>

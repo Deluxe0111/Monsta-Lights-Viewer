@@ -10,14 +10,32 @@ struct Varying {
     @location(3) @interpolate(flat) cutoff: f32,
 };
 
+fn rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz,v) + q.w * v);
+}
+
 @vertex fn vs(@location(0) position: vec3<f32>, @location(1) colour: vec3<f32>,
-              @location(2) surface: vec4<f32>) -> Varying {
+              @location(2) surface: vec4<f32>, @location(3) offset: vec4<f32>,
+              @location(4) q: vec4<f32>, @location(5) scale: vec4<f32>,
+              @location(6) tint: vec4<f32>, @location(7) u: vec4<f32>, @location(8) v: vec4<f32>) -> Varying {
     var out: Varying;
     out.clip = view_projection * vec4<f32>(position, 1.0);
     out.colour = colour;
     out.uv = surface.xy;
     out.layer = i32(surface.z);
     out.cutoff = surface.w;
+    if offset.w > 0.0 {
+        let world = offset.xyz + rotate(q,position * scale.xyz);
+        out.clip = view_projection * vec4<f32>(world,1.0);
+        let normal = rotate(q,colour / scale.xyz);
+        let n = normal * inverseSqrt(max(dot(normal,normal),0.0000000001));
+        let light = 0.48 + 0.43 * max(dot(n,vec3<f32>(-0.45,-0.6,0.66)),0.0) + 0.09*n.z;
+        out.colour = tint.rgb * select(light,1.0,offset.w > 1.5);
+        let uv = vec3<f32>(surface.xy,1.0);
+        out.uv = vec2<f32>(dot(u.xyz,uv),dot(v.xyz,uv));
+        out.layer = i32(scale.w);
+        out.cutoff = tint.w;
+    }
     return out;
 }
 
