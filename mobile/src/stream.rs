@@ -5,23 +5,25 @@ use aurora_net::{FetchRequest, Lane, NetClient, fetch::ByteRange};
 use std::{collections::HashMap, time::{Instant,Duration}};
 use uuid::Uuid;
 
-const LIMIT: usize = 48 * 1024 * 1024;
-const MAX_BLOCK: usize = 4 * 1024 * 1024;
+const LIMIT: usize = 192 * 1024 * 1024;
+const MAX_BLOCK: usize = 8 * 1024 * 1024;
+// Cache by requested level so a distant copy cannot lock nearby detail.
+type Key=(Uuid,u8);
 type Span = (usize,usize);
 
 #[derive(Default)]
 pub struct Stream {
     pub base: Option<String>,
     next: u64,
-    waiting: HashMap<u64,(Uuid,Stage)>,
-    retry: HashMap<Uuid,Instant>,
-    cache: HashMap<Uuid,(Model,u64)>,
+    waiting: HashMap<u64,(Key,Stage)>,
+    retry: HashMap<Key,Instant>,
+    cache: HashMap<Key,(Model,u64)>,
     bytes: usize,
     clock: u64,
 }
 
 enum Stage {
-    Header(bool),
+    Header,
     Geometry(Span,Option<Span>),
     Skin(Span,Vec<u8>),
 }
@@ -43,36 +45,40 @@ impl Stream {
         *self = Self { next, ..Default::default() };
     }
 
-    fn request(&mut self, net:&NetClient, id:Uuid, stage:Stage, (start,len):Span) {
+    fn request(&mut self, net:&NetClient, id:Key, stage:Stage, (start,len):Span) {
         let Some(base) = &self.base else { return };
         if len == 0 || len > MAX_BLOCK { return; }
         self.next += 1;
         let key = self.next;
         net.fetcher.request(FetchRequest {
-            key, url:url(base,id), priority: if matches!(stage,Stage::Header(_)) { 1. } else { 2. },
+            key, url:url(base,id.0), priority: if matches!(stage,Stage::Header) { 1. } else { 2. },
             range: Some(ByteRange { start:start as u64, end:Some((start+len-1) as u64) }),
             lane: Lane::Bulk, accept: "application/vnd.ll.mesh",
         });
         self.waiting.insert(key,(id,stage));
     }
 
-    pub fn get(&mut self, net:&NetClient, id:Uuid, far:bool) -> Option<&Model> {
-        self.clock += 1;
-        if self.cache.contains_key(&id) {
-            let (model,used) = self.cache.get_mut(&id)?;
-            *used = self.clock;
-            return Some(model);
+    fn enqueue(&mut self,net:&NetClient,key:Key) {
+        if !key.0.is_nil() && self.waiting.len()<14 && !self.cache.contains_key(&key)
+            && !self.waiting.values().any(|v|v.0==key)
+            && !self.retry.get(&key).is_some_and(|t|t.elapsed()<Duration::from_secs(15)) {
+            self.request(net,key,Stage::Header,(0,4096));
         }
-        if !id.is_nil() && self.waiting.len() < 6 && !self.waiting.values().any(|v| v.0 == id)
-            && !self.retry.get(&id).is_some_and(|t| t.elapsed()<Duration::from_secs(45)) {
-            self.request(net,id,Stage::Header(far),(0,4096));
-        }
-        None
+    }
+
+    pub fn get(&mut self,net:&NetClient,id:Uuid,lod:u8)->Option<(u8,&Model)> {
+        self.clock+=1;
+        self.enqueue(net,(id,lod));
+        let order=match lod {3=>[3,2,1],2=>[2,1,3],_=>[1,2,3]};
+        let level=order.into_iter().find(|&l|self.cache.contains_key(&(id,l)))?;
+        let (model,used)=self.cache.get_mut(&(id,level))?;
+        *used=self.clock;
+        Some((level,model))
     }
 
     pub fn poll(&mut self, net:&NetClient, images:&mut crate::surface::Images) -> bool {
         let mut changed = images.drain(net);
-        for _ in 0..8 {
+        for _ in 0..16 {
             let Ok(r) = net.fetch_results.try_recv() else { break };
             if r.key >= 1<<63 { images.accept(net,r); changed = true; continue; }
             let Some((id,stage)) = self.waiting.remove(&r.key) else { continue };
@@ -81,18 +87,21 @@ impl Stream {
                 Ok(data) if matches!(r.status,200|206) => self.receive(net,id,stage,&data,r.offset as usize),
                 _ => false
             };
-            if !ok { self.retry.insert(id,Instant::now()); }
+            if !ok {
+                self.retry.insert(id,Instant::now());
+                if id.1>1 { self.enqueue(net,(id.0,id.1-1)); }
+            }
         }
         changed
     }
 
-    fn receive(&mut self, net:&NetClient, id:Uuid, stage:Stage, data:&[u8], offset:usize) -> bool {
+    fn receive(&mut self, net:&NetClient, id:Key, stage:Stage, data:&[u8], offset:usize) -> bool {
         let (geo,skin) = match stage {
-            Stage::Header(far) => {
+            Stage::Header => {
                 if offset != 0 { return false; }
                 let Ok(h) = parse_mesh_header(data) else { return false };
-                let order = if far { [1,2,0,3] } else { [2,1,0,3] };
-                let Some(span) = order.into_iter().filter_map(|i| h.lods[i]).find(|s| s.1<=MAX_BLOCK) else { return false };
+                let order = match id.1 {3=>[3,2,1,0],2=>[2,1,3,0],_=>[1,2,0,3]};
+                let Some(span) = order.into_iter().filter_map(|i| h.lods[i]).find(|s| s.1>0 && s.1<=MAX_BLOCK) else { return false };
                 if h.skin.is_some_and(|s| s.1 > MAX_BLOCK) { return false; }
                 if section(data,offset,span).is_none() {
                     self.request(net,id,Stage::Geometry(span,h.skin),span);
@@ -115,15 +124,15 @@ impl Stream {
         self.finish(id,block,None)
     }
 
-    fn finish(&mut self,id:Uuid,geo:&[u8],skin:Option<&[u8]>) -> bool {
+    fn finish(&mut self,id:Key,geo:&[u8],skin:Option<&[u8]>) -> bool {
         let Ok(faces) = decode_mesh_lod(geo) else { return false };
         let model = imported(faces,skin.and_then(|s| decode_skin(s).ok()));
         let size = model.bytes();
-        if size==0 || size > 8*1024*1024 { return false; }
-        while self.bytes+size > LIMIT || self.cache.len() >= 1024 {
+        if size==0 || size > 24*1024*1024 { return false; }
+        while self.bytes+size > LIMIT || self.cache.len() >= 4096 {
             let Some(old) = self.cache.iter().min_by_key(|(_,v)| v.1).map(|(k,_)| *k) else { break };
             if let Some((m,_)) = self.cache.remove(&old) { self.bytes -= m.bytes(); }
-            self.retry.insert(old,Instant::now());
+
         }
         self.bytes += size;
         self.retry.remove(&id);
@@ -159,8 +168,12 @@ fn offline_medium_lod_decodes_into_indexed_triangles() {
     let net = NetClient::new_mobile().unwrap();
     let id = Uuid::from_u128(1);
     let mut stream = Stream::default();
-    assert!(stream.receive(&net,id,Stage::Header(false),data,0));
-    let face = &stream.get(&net,id,false).unwrap().faces[0];
+    assert!(stream.receive(&net,(id,2),Stage::Header,data,0));
+    // Retain medium while high is pending, then select by distance.
+    assert_eq!(stream.get(&net,id,3).unwrap().0,2);
+    assert!(stream.receive(&net,(id,3),Stage::Header,data,0));
+    assert_eq!(stream.get(&net,id,3).unwrap().0,3);
+    let face = &stream.get(&net,id,2).unwrap().1.faces[0];
     assert_eq!(face.indices.len(),3);
     assert_eq!(face.points.len(),3);
     assert_eq!(face.points[1],[0.5,-0.5,-0.5]);

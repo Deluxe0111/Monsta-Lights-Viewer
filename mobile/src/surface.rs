@@ -9,10 +9,10 @@ use uuid::Uuid;
 
 pub const SIDE:u32 = 256;
 pub const LEVELS:u32 = 9;
-pub const LAYERS:usize = 192;
+pub const LAYERS:usize = 256;
 const PREVIEW:u64 = 64*1024;
 const MAX_IMAGE:u64 = 4*1024*1024;
-const MAX_JOBS:usize = 5;
+const MAX_JOBS:usize = 10;
 
 // Shared baked-texture placeholders from scene/avatar.rs.
 pub const IMG_DEFAULT_AVATAR: Uuid = Uuid::from_u128(0xc228d1cf_4b5d_4ba8_84f4_899a0796aa97);

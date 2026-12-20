@@ -1,4 +1,4 @@
-# Monsta Lights Android preview 0.5.0
+# Monsta Lights Android preview 0.6.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
@@ -39,7 +39,7 @@ HUD, chat, terrain, inventory browser or outfit editor in this build.
    candidate instances with submitted triangles, cached instances and total
    requested instances, in that order. Offscreen and occluded geometry can
    still be submitted. **Tex** shows resident colour maps used by the batch
-   and unique maps selected for streaming (up to 191). **PBR** counts faces
+   and unique maps selected for streaming (up to 255). **PBR** counts faces
    with a resolved material, including solid colours. **Others** counts
    nearby avatars. Check a printed sign, the floor and a PBR garment.
 5. Expect a 256-pixel maximum colour map, simple lighting, cutout transparency
@@ -47,7 +47,10 @@ HUD, chat, terrain, inventory browser or outfit editor in this build.
    attachments use the shared skeleton without avatar-specific shape
    adjustments. Clothes may clip or be absent. Compare the outfit with a
    second account after 30 seconds. Check both views for head, torso,
-   legs and footwear. Compare the same room from 10, 40 and 80 metres,
+   legs and footwear. Turn a full circle within 24 metres of the centre and check for missing
+   attachments and objects. Walk towards a distant chair to check that
+   detail upgrades. Monitor frame pacing and memory on phones.
+   Compare the same room from 10, 40 and 80 metres,
    then turn around. The 96 metre request is a ceiling for object centres
    before accounting for object size. Simulator interest, geometry limits
    and texture availability can reduce actual coverage.

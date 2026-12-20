@@ -239,7 +239,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
             }
             NetEvent::GltfOverrides {handle,local_id,sides} if Some(handle)==region => {
                 if sides.is_empty() { world.overrides.remove(&local_id); }
-                else if world.overrides.len()<16384 {
+                else if world.overrides.len()<32768 {
                     let values=sides.into_iter().map(|(i,v)|(i,aurora_assets::material::PbrOverride::from_llsd(&v))).collect();
                     world.overrides.insert(local_id,values);
                 }
@@ -266,7 +266,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     let id = o.local_id;
                     if Some(o.full_id) == agent { local = Some(id); }
                     if world.nodes.remove(&id).is_some_and(|prev|prev.id!=o.full_id) { world.overrides.remove(&id); }
-                    if world.nodes.len() >= 16384 && !o.is_avatar() { continue; }
+                    if world.nodes.len() >= 32768 && !o.is_avatar() { continue; }
                     if let Some(node) = crate::world::Node::from(o) { world.nodes.insert(id,node); }
                 }
                 dirty = true;

@@ -32,6 +32,13 @@ impl Node {
 }
 
 pub const RANGE:f32=96.;
+const NEAR:f32=24.;
+
+fn detail(distance:f32,extent:f32,worn:bool)->u8 {
+    if distance<=NEAR {3}
+    else if (worn && distance<=48.) || extent*6.>=distance {2}
+    else {1}
+}
 pub type Instance = [[f32;4];6];
 pub type Draw = (std::ops::Range<u32>,std::ops::Range<u32>,bool);
 type Key = (bool,Uuid,usize,usize);
@@ -90,10 +97,10 @@ impl Batch {
         let mut drawn=false;
         let scale = scale.clamp(Vec3::splat(0.001),Vec3::splat(256.));
         for (i,f) in model.faces.iter().enumerate() {
-            if f.indices.is_empty() || self.work+f.indices.len()>9_000_000 { continue; }
+            if f.indices.is_empty() || self.work+f.indices.len()>30_000_000 { continue; }
             let key=(look.own,look.geometry.0,look.geometry.1,i);
             if !self.groups.contains_key(&key) &&
-                (f.points.len()>budget.0 || f.indices.len()>budget.1 || self.groups.len()>=4096) { continue; }
+                (f.points.len()>budget.0 || f.indices.len()>budget.1 || self.groups.len()>=12288) { continue; }
             let mat = look.node.and_then(|n|n.materials.iter().find(|(face,_)| *face as usize==i).map(|x|x.1));
             let ov = look.overrides.and_then(|v|v.get(&(i as u8)));
             let paint = if look.body {
@@ -186,9 +193,11 @@ impl World {
             if !distance.is_finite() || distance>(RANGE+radius).powi(2) { continue; }
             let forward=(pose.p-origin).dot(body*Vec3::X)+3.35;
             // Leave a wide margin for turning and the third-person boom.
-            if owner.is_none() && distance>64. && forward < -radius { continue; }
-            let priority=if own {0} else if n.avatar {1} else if owner.is_some() {2} else {3};
-            let score=if owner.is_some() {distance} else {
+            if owner.is_none() && distance>(NEAR+radius).powi(2) && forward < -radius { continue; }
+            let priority=if own {0} else if n.avatar {1} else if owner.is_some() && distance<=NEAR*NEAR {2}
+                else if owner.is_none() && distance<=(NEAR+radius).powi(2) {3}
+                else if owner.is_some() {4} else {5};
+            let score=if owner.is_some() {distance} else if priority==3 {distance/(1.+extent.min(3.))} else {
                 let peripheral=forward+radius<distance.sqrt()*0.44;
                 (1.+distance)/(extent*extent)*if peripheral {12.} else {1.}
             };
@@ -198,9 +207,9 @@ impl World {
         let own_pose = Pose { p:Vec3::ZERO,q:body };
         let bakes = |id:u32| self.nodes.get(&id).and_then(|avatar|
             self.appearances.get(&avatar.id).or(avatar.te.as_ref()).map(|te|te.as_ref()));
-        let mut mine=(175_000,950_000);
-        let mut others=(220_000,1_200_000);
-        let mut room=(320_000,1_700_000);
+        let mut mine=(550_000,3_000_000);
+        let mut others=(950_000,5_000_000);
+        let mut room=(1_600_000,8_500_000);
         let mut visible=Vec::new();
         if let Some(id)=local {
             if let Some(te)=bakes(id) { self.images.register(self.nodes[&id].id,te); }
@@ -208,13 +217,13 @@ impl World {
         let own = Surface {node:None,bakes:local.and_then(bakes),overrides:None,body:true,own:true,geometry:(Uuid::nil(),0)};
         out.draw(net,&mut self.images,&model::BODY,own_pose,Vec3::ONE,&own,&mut mine);
         let mut generated = 0;
-        for (priority,_,id,mut pose,owner) in queue.into_iter().take(6000) {
+        for (priority,_,id,mut pose,owner) in queue.into_iter().take(12000) {
             let n = &self.nodes[&id];
             pose.p -= origin;
             if n.avatar {
                 if priority!=0 {
                     out.avatars+=1;
-                    if out.avatars<=12 {
+                    if out.avatars<=24 {
                         if let Some(te)=bakes(id) { self.images.register(n.id,te); }
                         let other=Surface {node:None,bakes:bakes(id),overrides:None,body:true,own:false,geometry:(Uuid::nil(),0)};
                         out.draw(net,&mut self.images,&model::BODY,pose,Vec3::ONE,&other,&mut others);
@@ -223,8 +232,8 @@ impl World {
                 }
                 continue;
             }
-            if priority==2 && !owner.is_some_and(|(a,_)|visible.contains(&a)) { continue; }
-            let budget=match priority {0=>&mut mine,2=>&mut others,_=>&mut room};
+            if matches!(priority,2|4) && !owner.is_some_and(|(a,_)|visible.contains(&a)) { continue; }
+            let budget=match priority {0=>&mut mine,2|4=>&mut others,_=>&mut room};
             let mut look=Surface {
                 node:Some(n),bakes:owner.and_then(|(a,_)|bakes(a)),
                 overrides:self.overrides.get(&id),body:false,own:priority==0,
@@ -234,8 +243,10 @@ impl World {
                 if !sculpt.is_mesh() { continue; }
                 look.geometry=(sculpt.texture,0);
                 out.total+=1;
-                let far=owner.is_none() && pose.p.length_squared()>(n.size.max_element()*3.).max(8.).powi(2);
-                let Some(m) = self.stream.get(net,sculpt.texture,far) else { continue };
+                let distance=owner.map_or(pose.p,|(_,p)|p.p-origin).length();
+                let lod=detail(distance,n.size.abs().max_element(),owner.is_some());
+                let Some((level,m))=self.stream.get(net,sculpt.texture,lod) else { continue };
+                look.geometry.1=level as usize;
                 out.cached+=1;
                 let drawn=if m.rigged && owner.is_some() {
                     let (_,mut anchor) = owner.unwrap_or_default();
@@ -249,7 +260,7 @@ impl World {
             } else {
                 let index = if let Some(i) = self.prims.iter().position(|(v,_)| *v==n.volume) { i }
                 else {
-                    if generated>=32 { continue; }
+                    if generated>=96 { continue; }
                     generated+=1;
                     self.prims.push((n.volume,model::prim(&n.volume)));
                     self.prims.len()-1
@@ -258,7 +269,7 @@ impl World {
                 out.draw(net,&mut self.images,&self.prims[index].1,pose,n.size,&look,budget);
             }
         }
-        self.prims.drain(..self.prims.len().saturating_sub(384));
+        self.prims.drain(..self.prims.len().saturating_sub(1536));
         out.finish();
         out
     }
@@ -270,6 +281,13 @@ mod tests {
     fn node(parent:u32,position:Vec3) -> Node {
         Node {parent,position,rotation:Quat::IDENTITY,avatar:false,size:Vec3::ONE,
             volume:aurora_prim::RawShape::default().to_params(),point:0,item:None,te:None,id:Uuid::nil(),materials:Vec::new()}
+    }
+    #[test]
+    fn detail_protects_nearby_clothes_and_room() {
+        assert_eq!(detail(23.,0.01,true),3);
+        assert_eq!(detail(20.,2.,false),3);
+        assert_eq!(detail(24.,0.1,false),3);
+        assert_eq!(detail(60.,1.,false),1);
     }
     #[test]
     fn links_rotate_without_scaling_and_cycles_stop() {
@@ -294,13 +312,16 @@ mod tests {
             path_scale_x:100,path_scale_y:100,..Default::default() }.to_params();
         let mut distant=node(0,Vec3::Y*85.);
         distant.volume=pillar.volume.clone();
+        let mut behind=node(0,-Vec3::Y*22.);
+        behind.volume=pillar.volume.clone();
+        w.nodes.insert(5,behind);
         w.nodes.insert(4,distant);
         w.nodes.insert(3,pillar);
         let net = NetClient::new_mobile().unwrap();
         let result = w.build(&net,Vec3::ZERO,None,0.);
         assert_eq!(result.avatars,1);
         assert!(result.draws.iter().any(|d|d.2));
-        assert!(result.draws.iter().any(|d|!d.2 && d.1.len()==2));
+        assert!(result.draws.iter().any(|d|!d.2 && d.1.len()==3));
         assert!(result.instances.iter().any(|v|v[0][1]==85.));
         assert!(result.indices.iter().all(|i| (*i as usize)<result.points.len()));
         assert!(result.points.iter().all(|p| p.position.iter().all(|x| x.is_finite())));
