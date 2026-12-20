@@ -50,7 +50,7 @@ impl Gpu {
             primitive: Default::default(),
             depth_stencil: Some(w::DepthStencilState {
                 format: w::TextureFormat::Depth16Unorm,
-                depth_write_enabled: true, depth_compare: w::CompareFunction::Less,
+                depth_write_enabled: true, depth_compare: w::CompareFunction::Greater,
                 stencil: Default::default(), bias: Default::default(),
             }),
             multisample: Default::default(), multiview: None, cache: None,
@@ -106,7 +106,7 @@ impl Gpu {
                 })],
                 depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {
                     view: depth, stencil_ops: None,
-                    depth_ops: Some(w::Operations { load: w::LoadOp::Clear(1.), store: w::StoreOp::Discard }),
+                    depth_ops: Some(w::Operations { load: w::LoadOp::Clear(0.), store: w::StoreOp::Discard }),
                 }),
                 timestamp_writes: None, occlusion_query_set: None,
             });

@@ -69,8 +69,9 @@ impl Camera {
         let velocity = Vec2::new(c, -s) * self.motion.x - forward * self.motion.y;
         self.position = (self.position + velocity * seconds.min(0.05) * 4.).clamp_length_max(11.3);
         let dir = (forward * self.pitch.cos()).extend(self.pitch.sin());
-        let view = Mat4::look_to_rh(self.position.extend(1.65), dir, Vec3::Z);
-        Mat4::perspective_rh(1.13, aspect, 0.07, 50.) * view
+        let eye = self.position.extend(1.65);
+        let view = glam::camera::rh::view::look_at_mat4(eye, eye + dir, Vec3::Z);
+        glam::camera::rh::proj::directx::perspective_infinite_reverse(1.13, aspect, 0.07) * view
     }
 }
 
