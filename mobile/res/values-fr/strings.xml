@@ -152,4 +152,5 @@
     <string name="wipe_assets">Vider le cache</string>
     <string name="wipe_wait">Suppression demandée</string>
     <string name="search_pref">Rechercher un réglage</string>
+    <string name="disk_stats">Espace utilisé · Succès / lectures depuis le démarrage</string>
 </resources>

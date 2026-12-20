@@ -1,4 +1,4 @@
-# Monsta Lights Android preview 0.9.0
+# Monsta Lights Android preview 0.11.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
@@ -54,7 +54,8 @@ the APK deletes them. The preview uses High initially.
 | Balanced | 72 m | 16 m | 12 | 56 m | 159 | 10 |
 | High | 96 m | 24 m | 24 | 96 m | 255 | 14 |
 
-Presets enable PBR base colours and adjust only the limits above. Custom
+Presets enable PBR base colours and apply the limits above plus a frame cap
+(30, 45 or 60 FPS respectively). Custom
 appears when those controls no longer match a preset. The map limit controls
 selection per scene. The allocated texture array stays the same size.
 Overall draw distance caps the avatar and People radii. Nearby assets
@@ -70,6 +71,40 @@ still depend on simulator delivery, mesh availability and geometry limits.
    and the People radius. Clearing chat requires a second tap.
 4. Restart and check the saved settings. Section and global resets require
    confirmation and preserve the menu display choice and chat history.
+
+### Controls and general preferences
+
+Use the search box to filter settings categories by title, description or control.
+The frame limit ranges from 15 to 120 FPS with an unlimited option. Actual
+speed depends on display refresh, scene complexity and power management.
+Change the shoulder offset to move left or right in third person. Always run
+is applied after arrival and on changes.
+
+| Default button | Action |
+| --- | --- |
+| X | Switch first and third person |
+| Y | Local chat |
+| L1 | People |
+| R1 | Reset camera pitch |
+
+Remap these under **Controls**. Extra choices include Landmarks, Settings,
+Region and Unassigned. Test with the main menu closed or with a secondary
+menu visible. Shortcuts pause while editing text. Start and B keep their
+menu functions. Whisper and shout apply to public speech. Numeric channels
+keep normal volume.
+
+**General and storage** includes Home on login (off uses last location)
+and a region-name toggle for the status bar. The Region panel can still
+show your position. The app-private cache keeps mesh blocks by LOD, materials
+and complete textures. Known avatar bakes bypass it. The default is 512 MiB.
+Set zero to stop using disk storage and tap Clear to delete saved assets.
+Android can also reclaim cache space. The live scene remains in memory and
+new downloads can repopulate the cache.
+
+To check caching, let a scene load, log out and revisit the same position
+without uninstalling. Check disk usage and hits / lookups since launch in
+General and storage. Clear the cache while offline and check usage again.
+The counters cover this app process, including earlier logins.
 
 ## Check login on the device
 

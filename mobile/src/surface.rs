@@ -207,7 +207,7 @@ impl Images {
             },
             _=>{ let bake=job.bake; self.jobs.remove(&serial); self.failed(key,bake); return; }
         };
-        let persist=self.settings.disk!=0 && !partial && !job.bake &&
+        let persist=self.settings.disk!=0 && r.complete && !partial && !job.bake &&
             !matches!(key,Key::Texture(id) if self.bakes.contains_key(&id));
         self.decode_job(serial,key,bytes,partial,persist,net);
     }

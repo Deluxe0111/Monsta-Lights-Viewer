@@ -192,7 +192,13 @@ final class MenuPanel extends LinearLayout {
         if(ViewerActivity.command(2,text))compose.setText("");
         else compose.setError(str(R.string.rejected));
     }
+    private TextView diskStats;
+    private void refreshDisk(){
+        String report=ViewerActivity.panel(7);
+        if(report!=null)diskStats.setText(str(R.string.disk_stats)+"\n"+report);
+    }
     void tick() {
+        if(page==6 && section==7 && diskStats!=null && !confirming)refreshDisk();
         live();
         if(online!=host.online()){open(0);return;}
         if(page==0 || (!online && page!=6))return;
@@ -367,6 +373,8 @@ final class MenuPanel extends LinearLayout {
             if(section==2 || section==6)notice(R.string.distance_note);
             for(Options.Key k:Options.Key.values())if(k.section==section)setting(k);
             if(section==7){
+                diskStats=label("",15,ACCENT);
+                refreshDisk();line(diskStats);
                 notice(R.string.disk_note);
                 line(button(R.string.wipe_assets,v->{
                     if(ViewerActivity.command(11,""))((TextView)v).setText(R.string.wipe_wait);

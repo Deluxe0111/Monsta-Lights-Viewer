@@ -152,4 +152,5 @@
     <string name="wipe_assets">Clear asset cache</string>
     <string name="wipe_wait">Clear requested</string>
     <string name="search_pref">Find a setting</string>
+    <string name="disk_stats">Disk usage · Cache hits / lookups since launch</string>
 </resources>

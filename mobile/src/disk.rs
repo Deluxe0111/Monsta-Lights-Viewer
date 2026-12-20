@@ -1,6 +1,14 @@
 //! App-private, disposable asset cache. Only opaque asset keys and decoded-validated
 //! source blocks reach this worker. No filesystem I/O on the grid or render thread.
 use std::{collections::BTreeMap,fs,path::PathBuf,sync::{OnceLock,mpsc::{self,Sender,SyncSender}},time::SystemTime};
+use std::sync::atomic::{AtomicUsize,Ordering::Relaxed};
+static QUEUED:AtomicUsize=AtomicUsize::new(0);
+static SIZE:AtomicUsize=AtomicUsize::new(0);
+static HITS:AtomicUsize=AtomicUsize::new(0);
+static LOOKUPS:AtomicUsize=AtomicUsize::new(0);
+pub fn stats()->String{
+    format!("{} MiB · {}/{}",SIZE.load(Relaxed)/1048576,HITS.load(Relaxed),LOOKUPS.load(Relaxed))
+}
 const MAX:usize=16*1024*1024+4;
 type Reply=(u64,Option<Vec<u8>>);
 enum Work {
@@ -22,10 +30,17 @@ pub fn init(path:String)->bool {
                 match msg {
                     Work::Setup(dir)=>store.open(dir),
                     Work::Limit(limit)=>{store.limit=limit;if limit>0 {store.trim(0);}},
-                    Work::Read(key,id,reply)=>{let _=reply.send((id,store.read(&key)));},
-                    Work::Write(key,data)=>store.write(key,&data),
+                    Work::Read(key,id,reply)=>{let data=store.read(&key);
+                        LOOKUPS.fetch_add(1,Relaxed);
+                        if data.is_some(){HITS.fetch_add(1,Relaxed);}
+                        let _=reply.send((id,data));},
+                    Work::Write(key,data)=>{
+                        store.write(key,&data);
+                        QUEUED.fetch_sub(data.len(),Relaxed);
+                    }
                     Work::Clear=>store.trim(u64::MAX),
                 }
+                SIZE.store(store.used as usize,Relaxed);
             }
         });
         tx
@@ -36,7 +51,12 @@ fn send(msg:Work)->bool { QUEUE.get().is_some_and(|q|q.try_send(msg).is_ok()) }
 pub fn limit(n:i32)->bool {send(Work::Limit(n as u64*256*1024*1024))}
 pub fn clear()->bool {send(Work::Clear)}
 pub fn put(key:String,data:Vec<u8>){
-    if data.len()<=MAX {let _=send(Work::Write(key,data));}
+    let n=data.len();
+    // Skip speculative writes under memory pressure. Never block downloads.
+    if n>MAX || QUEUED.fetch_update(Relaxed,Relaxed,|v|{
+        (v+n<=24*1024*1024).then_some(v+n)
+    }).is_err(){return}
+    if !send(Work::Write(key,data)){QUEUED.fetch_sub(n,Relaxed);}
 }
 pub struct Reads(Sender<Reply>,mpsc::Receiver<Reply>);
 impl Default for Reads {

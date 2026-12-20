@@ -139,6 +139,10 @@ impl Settings {
 fn preferences_require_one_complete_valid_snapshot() {
     let defaults="draw=96,near=24,maps=255,pbr=1,fetch=14,avatars=24,avatar_range=96,basic=0,fov=65,boom=335,elevation=38,pad_speed=100,deadzone=16,invert_pad=0,touch_speed=100,invert_touch=0,swap_touch=0,stats=1,awake=0,font=15,autoscroll=1,objects=1,people_range=96,fps=4,shoulder=0,run=0,bind_x=1,bind_y=2,bind_l1=3,bind_r1=4,speech=1,home=0,private_bar=0,disk=2";
     assert_eq!(Settings::parse(defaults),Some(Settings::default()));
+    assert!(Settings::parse(&defaults.replace("disk=2","disk=9")).is_none());
+    assert!(Settings::parse(&defaults.replace("bind_x=1","bind_x=8")).is_none());
+    assert!(Settings::parse(&defaults.replace("fps=4","fps=-1")).is_none());
+    assert_eq!(Settings::parse(&defaults.replace("shoulder=0","shoulder=-50")).unwrap().shoulder,-50);
     assert!(Settings::parse(&defaults.replace("draw=96","draw=999")).is_none());
     assert!(Settings::parse("near=8").is_none());
     assert!(Settings::parse(&defaults.replace("basic=0","pbr=0")).is_none());
