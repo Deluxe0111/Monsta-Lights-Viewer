@@ -1,3 +1,4 @@
+use crate::surface::{LAYERS, LEVELS, SIDE, Pixels};
 use crate::scene::{Vertex, plaza};
 use std::sync::Arc;
 use wgpu::{self as w, util::DeviceExt};
@@ -12,6 +13,8 @@ pub struct Gpu {
     pipeline: w::RenderPipeline,
     camera: w::Buffer,
     group: w::BindGroup,
+    textures: w::Texture,
+    uploaded: Vec<std::sync::Weak<Pixels>>,
     vertices: w::Buffer,
     count: u32,
     indices: Option<w::Buffer>,
@@ -36,13 +39,13 @@ impl Gpu {
         }, None).await?;
         let shader = device.create_shader_module(w::include_wgsl!("plaza.wgsl"));
         let pipeline = device.create_render_pipeline(&w::RenderPipelineDescriptor {
-            label: Some("Offline prim pass"), layout: None,
+            label: Some("Mobile base colour"), layout: None,
             vertex: w::VertexState {
                 module: &shader, entry_point: Some("vs"), compilation_options: Default::default(),
                 buffers: &[w::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Vertex>() as u64,
                     step_mode: w::VertexStepMode::Vertex,
-                    attributes: &w::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+                    attributes: &w::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4],
                 }],
             },
             fragment: Some(w::FragmentState {
@@ -61,9 +64,26 @@ impl Gpu {
             label: Some("Camera"), size: 64, mapped_at_creation: false,
             usage: w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
         });
+        let textures = device.create_texture(&w::TextureDescriptor {
+            label: Some("Colour layers"),
+            size: w::Extent3d {width:SIDE,height:SIDE,depth_or_array_layers:LAYERS as u32},
+            mip_level_count:LEVELS, sample_count:1, dimension:w::TextureDimension::D2,
+            format:w::TextureFormat::Rgba8UnormSrgb,
+            usage:w::TextureUsages::COPY_DST | w::TextureUsages::TEXTURE_BINDING, view_formats:&[],
+        });
+        let view = textures.create_view(&w::TextureViewDescriptor {
+            dimension:Some(w::TextureViewDimension::D2Array),..Default::default()
+        });
+        let sampler = device.create_sampler(&w::SamplerDescriptor {
+            address_mode_u:w::AddressMode::Repeat, address_mode_v:w::AddressMode::Repeat,
+            mag_filter:w::FilterMode::Linear,min_filter:w::FilterMode::Linear,mipmap_filter:w::FilterMode::Linear,
+            ..Default::default()
+        });
         let group = device.create_bind_group(&w::BindGroupDescriptor {
             label: None, layout: &pipeline.get_bind_group_layout(0),
-            entries: &[w::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() }],
+            entries: &[w::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() },
+                w::BindGroupEntry { binding:1,resource:w::BindingResource::TextureView(&view) },
+                w::BindGroupEntry { binding:2,resource:w::BindingResource::Sampler(&sampler) }],
         });
         let mesh = plaza();
         let vertices = device.create_buffer_init(&w::util::BufferInitDescriptor {
@@ -71,11 +91,25 @@ impl Gpu {
         });
         Ok(Self {
             surface, device, queue, config, depth: None, pipeline, camera,
-            group, vertices, indices: None, indexed: None, count: mesh.len() as u32,
+            group, textures, uploaded:vec![std::sync::Weak::new();LAYERS], vertices, indices: None, indexed: None, count: mesh.len() as u32,
         })
     }
 
     pub fn world(&mut self, scene:&crate::world::Batch) {
+        // Each batch retains its exact images even across eviction and surface recreation.
+        for (&slot,p) in &scene.used.layers {
+            let last = &mut self.uploaded[slot as usize];
+            if last.ptr_eq(&Arc::downgrade(p)) { continue; }
+            for (level,data) in p.0.iter().enumerate() {
+                let edge=SIDE >> level;
+                self.queue.write_texture(w::TexelCopyTextureInfo {
+                    texture:&self.textures,mip_level:level as u32,origin:w::Origin3d{x:0,y:0,z:slot},
+                    aspect:w::TextureAspect::All,
+                },data,w::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(edge*4),rows_per_image:Some(edge)},
+                w::Extent3d {width:edge,height:edge,depth_or_array_layers:1});
+            }
+            *last=Arc::downgrade(p);
+        }
         self.replace(&scene.points);
         self.indexed = Some((scene.self_end,scene.indices.len() as u32));
         if scene.indices.is_empty() { return; }
@@ -155,4 +189,12 @@ impl Gpu {
         frame.present();
         Ok(())
     }
+}
+
+#[test]
+fn mobile_shader_validates() {
+    let module=naga::front::wgsl::parse_str(include_str!("plaza.wgsl")).unwrap();
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::empty())
+        .validate(&module).unwrap();
+    assert_eq!(std::mem::size_of::<Vertex>(),40);
 }

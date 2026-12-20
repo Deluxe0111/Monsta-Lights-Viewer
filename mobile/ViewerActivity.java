@@ -43,7 +43,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
                     if (end >= 0) {
                         String[] counts = live.substring(end+1).split("  ·  ");
                         detail = "  " + live.substring(0,end);
-                        if (counts.length == 2) detail += "\n" + getString(R.string.stats,counts[0],counts[1]);
+                        if (counts.length == 4) detail += "\n" + getString(R.string.stats,counts[0],counts[1],counts[2],counts[3]);
                     }
                 }
                 label.setText(states[phase] + detail);

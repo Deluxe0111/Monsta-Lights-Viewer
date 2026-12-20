@@ -1,5 +1,5 @@
 <resources>
-    <string name="stats">メッシュ %1$s · 周囲 %2$s</string>
+    <string name="stats">メッシュ %1$s · 画像 %2$s · PBR %3$s · 周囲 %4$s</string>
     <string name="first">1P</string>
     <string name="third">3P</string>
     <string name="login">ログイン</string>

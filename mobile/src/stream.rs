@@ -21,7 +21,7 @@ pub struct Stream {
 }
 
 enum Stage {
-    Header,
+    Header(bool),
     Geometry(Span,Option<Span>),
     Skin(Span,Vec<u8>),
 }
@@ -49,14 +49,14 @@ impl Stream {
         self.next += 1;
         let key = self.next;
         net.fetcher.request(FetchRequest {
-            key, url:url(base,id), priority: if matches!(stage,Stage::Header) { 1. } else { 2. },
+            key, url:url(base,id), priority: if matches!(stage,Stage::Header(_)) { 1. } else { 2. },
             range: Some(ByteRange { start:start as u64, end:Some((start+len-1) as u64) }),
             lane: Lane::Bulk, accept: "application/vnd.ll.mesh",
         });
         self.waiting.insert(key,(id,stage));
     }
 
-    pub fn get(&mut self, net:&NetClient, id:Uuid) -> Option<&Model> {
+    pub fn get(&mut self, net:&NetClient, id:Uuid, far:bool) -> Option<&Model> {
         self.clock += 1;
         if self.cache.contains_key(&id) {
             let (model,used) = self.cache.get_mut(&id)?;
@@ -65,15 +65,16 @@ impl Stream {
         }
         if !id.is_nil() && self.waiting.len() < 6 && !self.waiting.values().any(|v| v.0 == id)
             && !self.retry.get(&id).is_some_and(|t| t.elapsed()<Duration::from_secs(45)) {
-            self.request(net,id,Stage::Header,(0,4096));
+            self.request(net,id,Stage::Header(far),(0,4096));
         }
         None
     }
 
-    pub fn poll(&mut self, net:&NetClient) -> bool {
-        let mut changed = false;
-        for _ in 0..3 {
+    pub fn poll(&mut self, net:&NetClient, images:&mut crate::surface::Images) -> bool {
+        let mut changed = images.drain(net);
+        for _ in 0..8 {
             let Ok(r) = net.fetch_results.try_recv() else { break };
+            if r.key >= 1<<63 { images.accept(net,r); changed = true; continue; }
             let Some((id,stage)) = self.waiting.remove(&r.key) else { continue };
             changed = true;
             let ok = match r.data {
@@ -87,10 +88,11 @@ impl Stream {
 
     fn receive(&mut self, net:&NetClient, id:Uuid, stage:Stage, data:&[u8], offset:usize) -> bool {
         let (geo,skin) = match stage {
-            Stage::Header => {
+            Stage::Header(far) => {
                 if offset != 0 { return false; }
                 let Ok(h) = parse_mesh_header(data) else { return false };
-                let Some(span) = [2,1,0,3].into_iter().filter_map(|i| h.lods[i]).find(|s| s.1<=MAX_BLOCK) else { return false };
+                let order = if far { [1,2,0,3] } else { [2,1,0,3] };
+                let Some(span) = order.into_iter().filter_map(|i| h.lods[i]).find(|s| s.1<=MAX_BLOCK) else { return false };
                 if h.skin.is_some_and(|s| s.1 > MAX_BLOCK) { return false; }
                 if section(data,offset,span).is_none() {
                     self.request(net,id,Stage::Geometry(span,h.skin),span);
@@ -157,8 +159,8 @@ fn offline_medium_lod_decodes_into_indexed_triangles() {
     let net = NetClient::new_mobile().unwrap();
     let id = Uuid::from_u128(1);
     let mut stream = Stream::default();
-    assert!(stream.receive(&net,id,Stage::Header,data,0));
-    let face = &stream.get(&net,id).unwrap().faces[0];
+    assert!(stream.receive(&net,id,Stage::Header(false),data,0));
+    let face = &stream.get(&net,id,false).unwrap().faces[0];
     assert_eq!(face.indices.len(),3);
     assert_eq!(face.points.len(),3);
     assert_eq!(face.points[1],[0.5,-0.5,-0.5]);

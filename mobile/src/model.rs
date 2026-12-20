@@ -10,6 +10,7 @@ macro_rules! character {
 pub struct Face {
     pub points: Vec<[f32;3]>,
     pub normals: Vec<[f32;3]>,
+    pub uvs: Vec<[f32;2]>,
     pub indices: Vec<u16>,
 }
 #[derive(Default)]
@@ -20,7 +21,7 @@ pub struct Model {
 
 impl Model {
     pub fn bytes(&self) -> usize {
-        self.faces.iter().map(|f| (f.points.len()+f.normals.len())*12 + f.indices.len()*2).sum()
+        self.faces.iter().map(|f| (f.points.len()+f.normals.len())*12 + f.indices.len()*2+f.uvs.len()*8).sum()
     }
 }
 
@@ -111,7 +112,7 @@ pub static BODY: LazyLock<Model> = LazyLock::new(|| {
                   character!("avatar_lower_body.llm").as_slice()] {
         if let Ok(mut m) = aurora_assets::parse_llm(bytes) {
             pose_body(&mut m);
-            faces.push(Face { points: m.positions, normals: m.normals,
+            faces.push(Face { points: m.positions, uvs: m.uvs, normals: m.normals,
                 indices: m.faces.into_iter().flatten().collect() });
         }
     }
@@ -120,7 +121,7 @@ pub static BODY: LazyLock<Model> = LazyLock::new(|| {
 
 pub fn prim(params: &aurora_prim::VolumeParams) -> Model {
     let faces = aurora_prim::generate_volume(params, 1.5).faces.into_iter().map(|f| Face {
-        points: f.positions, normals: f.normals, indices: f.indices,
+        points: f.positions, uvs: f.uvs, normals: f.normals, indices: f.indices,
     }).collect();
     Model { faces, rigged: false }
 }
@@ -152,7 +153,7 @@ pub fn imported(faces: Vec<MeshFace>, skin: Option<SkinInfo>) -> Model {
                 }
             }
         }
-        Face { points: f.positions, normals: f.normals, indices: f.indices }
+        Face { points: f.positions, uvs: f.uvs, normals: f.normals, indices: f.indices }
     }).collect();
     Model { faces, rigged }
 }

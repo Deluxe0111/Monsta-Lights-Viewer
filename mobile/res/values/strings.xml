@@ -1,5 +1,5 @@
 <resources>
-    <string name="stats">Meshes %1$s · Others %2$s</string>
+    <string name="stats">Mesh %1$s · Tex %2$s · PBR %3$s · Others %4$s</string>
     <string name="first">1P</string>
     <string name="third">3P</string>
     <string name="login">Log in</string>

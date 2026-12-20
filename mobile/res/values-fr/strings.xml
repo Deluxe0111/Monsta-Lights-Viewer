@@ -1,5 +1,5 @@
 <resources>
-    <string name="stats">Maillages %1$s · Autres %2$s</string>
+    <string name="stats">Obj. %1$s · Tex %2$s · PBR %3$s · Autres %4$s</string>
     <string name="first">1P</string>
     <string name="third">3P</string>
     <string name="login">Connexion</string>

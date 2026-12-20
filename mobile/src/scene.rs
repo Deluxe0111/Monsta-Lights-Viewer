@@ -8,6 +8,7 @@ use glam::{Quat, Vec3};
 pub struct Vertex {
     pub position: [f32; 3],
     pub colour: [f32; 3],
+    pub surface: [f32; 4],
 }
 
 pub fn plaza() -> Vec<Vertex> {
@@ -33,6 +34,7 @@ pub fn plaza() -> Vec<Vertex> {
                 let sun = Vec3::new(-0.45, -0.6, 0.66);
                 let light = if lit { 0.32 + 0.68 * normal.dot(sun).max(0.0) } else { 1.0 };
                 vertices.push(Vertex {
+                    surface: [0.;4],
                     position: (centre + rotation * (p * scale)).to_array(),
                     colour: (colour * light).to_array(),
                 });

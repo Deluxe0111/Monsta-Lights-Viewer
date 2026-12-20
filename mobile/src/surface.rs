@@ -1,0 +1,333 @@
+//! One colour map per face. Texture and material replies share the mesh
+//! fetcher, with the high bit reserved for this module. Decoding runs off-thread.
+use aurora_assets::{AlphaMode, DecodedImage, PbrMaterial, TextureTransform, material::PbrOverride};
+use aurora_net::{FetchRequest, FetchResult, Lane, NetClient, fetch::ByteRange};
+use aurora_prim::{TextureEntry,TextureFace,te::{BLANK_TEXTURE,DEFAULT_TEXTURE}};
+use glam::Vec3;
+use std::{collections::{HashMap,HashSet},sync::{Arc,mpsc},time::{Instant,Duration}};
+use uuid::Uuid;
+
+pub const SIDE:u32 = 256;
+pub const LEVELS:u32 = 9;
+pub const LAYERS:usize = 192;
+const PREVIEW:u64 = 64*1024;
+const MAX_IMAGE:u64 = 4*1024*1024;
+const MAX_JOBS:usize = 5;
+
+// Shared baked-texture placeholders from scene/avatar.rs.
+pub const IMG_DEFAULT_AVATAR: Uuid = Uuid::from_u128(0xc228d1cf_4b5d_4ba8_84f4_899a0796aa97);
+pub const IMG_INVISIBLE: Uuid = Uuid::from_u128(0x3a367d1c_bef1_6d43_7595_e88c1e3aadb3);
+pub const BAKES: [(usize, &str, Uuid); 11] = [
+    (8, "head", Uuid::from_u128(0x5a9f4a74_30f2_821c_b88d_70499d3e7183)),
+    (9, "upper", Uuid::from_u128(0xae2de45c_d252_50b8_5c6e_19f39ce79317)),
+    (10, "lower", Uuid::from_u128(0x24daea5f_0539_cfcf_047f_fbc40b2786ba)),
+    (11, "eyes", Uuid::from_u128(0x52cc6bb6_2ee5_e632_d3ad_50197b1dcb8a)),
+    (19, "skirt", Uuid::from_u128(0x43529ce8_7faa_ad92_165a_bc4078371687)),
+    (20, "hair", Uuid::from_u128(0x09aac1fb_6bce_0bee_7d44_caac6dbb6c63)),
+    (40, "leftarm", Uuid::from_u128(0xff62763f_d60a_9855_890b_0c96f8f8cd98)),
+    (41, "leftleg", Uuid::from_u128(0x8e915e25_31d1_cc95_ae08_d58a47488251)),
+    (42, "aux1", Uuid::from_u128(0x9742065b_19b5_297c_858a_29711d539043)),
+    (43, "aux2", Uuid::from_u128(0x03642e83_2bd1_4eb9_34b4_4c47ed586d2d)),
+    (44, "aux3", Uuid::from_u128(0xedd51b77_fc10_ce7a_4b3d_011dfc349e4f)),
+];
+
+pub struct Pixels(pub Vec<Vec<u8>>);
+
+fn expand(src:&[u8]) -> [u8;4] {
+    match src {
+        [x] => [*x,*x,*x,255],
+        [x,a] => [*x,*x,*x,*a],
+        [r,g,b] => [*r,*g,*b,255],
+        [r,g,b,a,..] => [*r,*g,*b,*a],
+        _ => [255;4],
+    }
+}
+
+fn pyramid(image:DecodedImage) -> Option<Pixels> {
+    let (w,h,n)=(image.width as usize,image.height as usize,image.components as usize);
+    if w==0 || h==0 || n==0 || w>4096 || h>4096 || image.data.len()<w*h*n { return None; }
+    let mut side=SIDE as usize;
+    let mut base=Vec::with_capacity(side*side*4);
+    for y in 0..side {
+        let row=((2*y+1)*h/(2*side))*w;
+        for x in 0..side {
+            let i=(row+(2*x+1)*w/(2*side))*n;
+            base.extend_from_slice(&expand(&image.data[i..i+n]));
+        }
+    }
+    let mut levels=vec![base];
+    while side>1 {
+        let prev=levels.last()?;
+        let mut next=Vec::with_capacity(side*side);
+        for y in (0..side).step_by(2) {
+            for x in (0..side).step_by(2) {
+                let a=(y*side+x)*4;
+                let b=a+side*4;
+                for k in 0..4 {
+                    next.push(((u16::from(prev[a+k])+u16::from(prev[a+4+k])+
+                        u16::from(prev[b+k])+u16::from(prev[b+4+k])+2)/4) as u8);
+                }
+            }
+        }
+        levels.push(next);
+        side/=2;
+    }
+    Some(Pixels(levels))
+}
+
+fn decode(data:&[u8],preview:bool) -> Option<Pixels> {
+    let info=aurora_assets::j2k_info(data)?;
+    let edge=info.width.max(info.height);
+    if edge==0 || edge>4096 { return None; }
+    let target=if preview {128} else {SIDE};
+    let discard=((edge as f32/target as f32).log2().ceil().max(0.) as u8).min(5).min(info.levels);
+    let image=aurora_assets::decode_j2k(data,discard).ok()?;
+    pyramid(image)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Key { Material(Uuid), Texture(Uuid) }
+struct Job { key:Key, full:bool }
+enum ResultData { Image(Option<Pixels>,bool), Material(Option<PbrMaterial>) }
+
+#[derive(Default)]
+pub struct Used {
+    pub layers:HashMap<u32,Arc<Pixels>>,
+    pub wanted:HashSet<Uuid>,
+    pub pbr:usize,
+}
+
+pub struct Images {
+    pub base:Option<String>,
+    serial:u64,
+    clock:u64,
+    materials:HashMap<Uuid,PbrMaterial>,
+    slots:HashMap<Uuid,(u32,Arc<Pixels>,u64)>,
+    jobs:HashMap<u64,Job>,
+    retry:HashMap<Key,Instant>,
+    tx:mpsc::Sender<(u64,ResultData)>,
+    rx:mpsc::Receiver<(u64,ResultData)>,
+}
+
+impl Default for Images {
+    fn default()->Self {
+        let (tx,rx)=mpsc::channel();
+        Self {base:None,serial:1<<63,clock:0,materials:HashMap::new(),slots:HashMap::new(),
+              jobs:HashMap::new(),retry:HashMap::new(),tx,rx}
+    }
+}
+
+impl Images {
+    pub fn clear(&mut self,net:&NetClient) {
+        for key in self.jobs.keys() { net.fetcher.cancel(*key); }
+        let serial=self.serial;
+        *self=Self::default();
+        self.serial=serial;
+    }
+
+    fn request(&mut self,net:&NetClient,key:Key,full:bool) {
+        let Some(base)=&self.base else { return };
+        if self.jobs.len()>=MAX_JOBS || self.jobs.values().any(|j| j.key==key)
+            || self.retry.get(&key).is_some_and(|t| t.elapsed()<Duration::from_secs(60)) { return; }
+        let join=if base.contains('?') {"&"} else if base.ends_with('/') {"?"} else {"/?"};
+        let (kind,id,accept,len,priority)=match key {
+            Key::Material(id)=>("material_id",id,"*/*",512*1024,2.5),
+            Key::Texture(id)=>("texture_id",id,"image/x-j2c",if full {MAX_IMAGE} else {PREVIEW},1.5),
+        };
+        self.serial+=1;
+        net.fetcher.request(FetchRequest {
+            key:self.serial, url:format!("{base}{join}{kind}={id}"),
+            range:Some(ByteRange {start:0,end:Some(len-1)}),lane:Lane::Bulk,accept,priority,
+        });
+        self.jobs.insert(self.serial,Job{key,full});
+    }
+
+    pub fn accept(&mut self,net:&NetClient,r:FetchResult) {
+        let Some(job)=self.jobs.get(&r.key) else { return };
+        let (key,serial,partial)=(job.key,r.key,!job.full && !r.complete && r.status==206);
+        let bytes=match r.data {
+            Ok(data) if matches!(r.status,200|206) && r.offset==0 && data.len()<=MAX_IMAGE as usize => data,
+            _=>{ self.jobs.remove(&serial); self.retry.insert(key,Instant::now()); return; }
+        };
+        let sender=self.tx.clone();
+        net.runtime().spawn_blocking(move || {
+            let result=match key {
+                Key::Material(_)=>ResultData::Material(aurora_assets::parse_material_asset(&bytes).ok()),
+                Key::Texture(_)=>ResultData::Image(decode(&bytes,partial),partial),
+            };
+            let _=sender.send((serial,result));
+        });
+    }
+
+    pub fn drain(&mut self,net:&NetClient) -> bool {
+        let mut changed=false;
+        while let Ok((serial,result))=self.rx.try_recv() {
+            let Some(job)=self.jobs.remove(&serial) else { continue };
+            changed=true;
+            match (job.key,result) {
+                (Key::Material(id),ResultData::Material(Some(m)))=>{
+                    if self.materials.len()>=4096 { self.materials.clear(); }
+                    self.materials.insert(id,m);
+                }
+                (Key::Texture(id),ResultData::Image(image,partial))=>{
+                    if let Some(p)=image { self.insert(id,p); }
+                    else if !partial { self.retry.insert(job.key,Instant::now()); }
+                    if partial { self.request(net,job.key,true); }
+                }
+                _=>{ self.retry.insert(job.key,Instant::now()); }
+            }
+        }
+        changed
+    }
+
+    fn insert(&mut self,id:Uuid,p:Pixels) {
+        self.clock+=1;
+        let slot=if let Some((n,_,_))=self.slots.remove(&id) { n }
+            else if self.slots.len()<LAYERS-1 { (self.slots.len()+1) as u32 }
+            else {
+                let Some((&old,&(n,_,_)))=self.slots.iter().min_by_key(|(_,v)|v.2) else { return };
+                self.slots.remove(&old);
+                n
+            };
+        self.slots.insert(id,(slot,Arc::new(p),self.clock));
+    }
+
+    fn layer(&mut self,net:&NetClient,id:Uuid,used:&mut Used) -> u32 {
+        if id.is_nil() || [BLANK_TEXTURE,DEFAULT_TEXTURE,IMG_DEFAULT_AVATAR,IMG_INVISIBLE].contains(&id) { return 0; }
+        if used.wanted.len()>=LAYERS-1 && !used.wanted.contains(&id) { return 0; }
+        used.wanted.insert(id);
+        self.clock+=1;
+        if let Some((n,p,t))=self.slots.get_mut(&id) {
+            *t=self.clock;
+            used.layers.entry(*n).or_insert_with(||p.clone());
+            *n
+        } else { self.request(net,Key::Texture(id),false); 0 }
+    }
+
+    pub fn surface(&mut self,net:&NetClient,used:&mut Used,tf:TextureFace,
+        material:Option<Uuid>,override_:Option<&PbrOverride>,bakes:Option<&TextureEntry>) -> Paint {
+        let mut paint=Paint::legacy(tf);
+        if let Some(id)=material.filter(|id|!id.is_nil()) {
+            if let Some(base)=self.materials.get(&id) {
+                let mut m=base.clone();
+                if let Some(ov)=override_ { m.apply_override(ov); }
+                paint=Paint::pbr(&m);
+                used.pbr+=1;
+            } else {
+                self.request(net,Key::Material(id),false);
+                if paint.hidden { paint=Paint::legacy(TextureFace::default()); }
+            }
+        }
+        if let Some((slot,_,_))=BAKES.iter().find(|v|v.2==paint.id) {
+            paint.id=bakes.map(|te| te.face(*slot).texture).unwrap_or_default();
+        }
+        paint.hidden |= paint.id==IMG_INVISIBLE;
+        if !paint.hidden { paint.layer=self.layer(net,paint.id,used); }
+        paint
+    }
+}
+
+pub struct Paint {
+    pub colour:Vec3,
+    pub hidden:bool,
+    pub fullbright:bool,
+    pub layer:u32,
+    pub cutoff:f32,
+    id:Uuid,
+    transform:TextureTransform,
+    pbr:bool,
+}
+
+impl Paint {
+    pub fn legacy(tf:TextureFace)->Self {
+        let [r,g,b,a]=tf.color;
+        Self {colour:Vec3::new(r,g,b),hidden:a<0.08 || tf.texture==IMG_INVISIBLE,fullbright:tf.bump_shiny_fullbright&32!=0,
+            layer:0, cutoff:0.25,id:tf.texture,pbr:false,transform:TextureTransform {
+                offset:[tf.offset_s,tf.offset_t],scale:[tf.scale_s,tf.scale_t],rotation:tf.rotation,
+            }}
+    }
+
+    fn pbr(m:&PbrMaterial)->Self {
+        let [r,g,b,a]=m.base_color_factor;
+        let cutoff=match m.alpha_mode { AlphaMode::Opaque=>0., AlphaMode::Mask=>m.alpha_cutoff, AlphaMode::Blend=>0.18 };
+        Self {colour:Vec3::new(r,g,b),hidden:a<cutoff,fullbright:false,layer:0,cutoff:(cutoff/a.max(0.001)).min(1.),
+            id:m.base_color_texture.unwrap_or_default(),pbr:true,transform:m.transforms[0]}
+    }
+
+    // Mirrors ll_uv and pbr_uv in the desktop object shader.
+    pub fn uv(&self,[u,v]:[f32;2])->[f32;4] {
+        let [sx,sy]=self.transform.scale;
+        let [dx,dy]=self.transform.offset;
+        let (s,c)=self.transform.rotation.sin_cos();
+        let (u,v)=if self.pbr {
+            let (x,y)=(u*sx,(1.-v)*sy);
+            (x*c+y*s+dx,-x*s+y*c+dy)
+        } else {
+            let (x,y)=(u-0.5,v-0.5);
+            ((x*c+y*s)*sx+dx+0.5,0.5-(-x*s+y*c)*sy-dy)
+        };
+        [u,v,self.layer as f32,self.cutoff]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jpeg2000_colour_alpha_and_mip_chain() {
+        let pixels=[31,104,211,172].repeat(64*64);
+        let bytes=aurora_assets::j2k::encode_texture_j2k(64,64,4,&pixels,true).unwrap();
+        let result=decode(&bytes,false).unwrap();
+        assert_eq!(result.0.len(),LEVELS as usize);
+        for (level,bytes) in result.0.iter().enumerate() {
+            assert_eq!(bytes.len(),4*(SIDE as usize >> level).pow(2));
+            assert_eq!(bytes[..4],pixels[..4]);
+        }
+    }
+
+    #[test]
+    fn legacy_and_gltf_use_different_rotation_origins() {
+        let mut tf=TextureFace::default();
+        tf.scale_s=2.;
+        let legacy=Paint::legacy(tf);
+        let mut m=PbrMaterial::default();
+        m.transforms[0].scale=[2.,1.];
+        assert_eq!(legacy.uv([0.25,0.25])[..2],[0.,0.75]);
+        assert_eq!(Paint::pbr(&m).uv([0.25,0.25])[..2],[0.5,0.75]);
+    }
+
+    #[test]
+    fn pbr_base_replaces_invisible_legacy_and_reuses_image() {
+        let net=NetClient::new_mobile().unwrap();
+        let mut store=Images::default();
+        let mid=Uuid::from_u128(100);
+        let tex=Uuid::from_u128(101);
+        let m=PbrMaterial {
+            base_color_texture:Some(tex), base_color_factor:[0.25,0.5,1.,1.],
+            metallic_roughness_texture:Some(Uuid::from_u128(102)),
+            ..Default::default()
+        };
+        let bytes=m.encode_asset().unwrap();
+        store.materials.insert(mid,aurora_assets::parse_material_asset(&bytes).unwrap());
+        store.insert(tex,Pixels(vec![]));
+        let mut used=Used::default();
+        for _ in 0..2 {
+            let p=store.surface(&net,&mut used,TextureFace { texture:IMG_INVISIBLE,..Default::default() },Some(mid),None,None);
+            assert_eq!(p.layer,1);
+            assert!(!p.hidden);
+            assert!((p.colour.x-0.25).abs()<0.001);
+        }
+        assert_eq!(used.layers.len(),1);
+        assert_eq!(used.wanted.len(),1);
+    }
+
+    #[test]
+    fn layer_zero_is_reserved_and_lru_is_bounded() {
+        let mut store=Images::default();
+        for i in 1..=LAYERS { store.insert(Uuid::from_u128(i as u128),Pixels(vec![])); }
+        assert_eq!(store.slots.len(),LAYERS-1);
+        assert!(!store.slots.contains_key(&Uuid::from_u128(1)));
+        assert!(store.slots.values().all(|(i,_,_)|*i>0 && *i<LAYERS as u32));
+    }
+}

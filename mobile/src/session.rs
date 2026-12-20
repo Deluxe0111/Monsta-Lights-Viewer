@@ -12,6 +12,10 @@ pub struct State {
     pub scene: Option<std::sync::Arc<crate::world::Batch>>,
     pub first: bool,
     pub loaded: usize,
+    pub cached: usize,
+    pub textures: usize,
+    pub wanted: usize,
+    pub pbr: usize,
     pub total: usize,
     pub avatars: usize,
     pub input: (Vec2, f32, f32),
@@ -30,6 +34,10 @@ pub fn start(req: LoginRequest) {
     s.phase = 1;
     s.first = false;
     s.loaded = 0;
+    s.cached=0;
+    s.textures=0;
+    s.wanted=0;
+    s.pbr=0;
     s.total = 0;
     s.avatars = 0;
     s.stop = false;
@@ -91,6 +99,7 @@ fn session(req: LoginRequest) -> i32 {
     let mut world = crate::world::World::default();
     let mut last_yaw = f32::NAN;
     let mut bases = HashMap::new();
+    let mut image_bases = HashMap::new();
     let mut tick = Instant::now();
     let mut frame = Instant::now();
     let mut dirty = true;
@@ -114,12 +123,16 @@ fn session(req: LoginRequest) -> i32 {
                 let mut c = controls(origin, input);
                 c.camera_center = origin + crate::controls::eye_offset(c.camera_at, first);
                 net.set_controls(c);
-                dirty |= world.stream.poll(&net) || input.1 != last_yaw || frame.elapsed() >= Duration::from_secs(2);
+                dirty |= world.stream.poll(&net,&mut world.images) || input.1 != last_yaw || frame.elapsed() >= Duration::from_secs(2);
                 if dirty && frame.elapsed() >= Duration::from_millis(125) {
                     let batch = world.build(&net,origin,local,input.1);
                     last_yaw = input.1;
                     let mut s = state();
                     s.loaded = batch.loaded;
+                    s.cached = batch.cached;
+                    s.textures = batch.used.layers.len();
+                    s.wanted = batch.used.wanted.len();
+                    s.pbr = batch.used.pbr;
                     s.total = batch.total;
                     s.avatars = batch.avatars;
                     s.scene = Some(std::sync::Arc::new(batch));
@@ -153,6 +166,10 @@ fn session(req: LoginRequest) -> i32 {
                 if !s.stop { s.phase = 2; }
             }
             NetEvent::Capabilities {handle, caps} => {
+                if let Some(asset) = caps.get("ViewerAsset") {
+                    image_bases.insert(handle,asset.clone());
+                    if region==Some(handle) { world.images.base=Some(asset.clone()); }
+                }
                 if let Some(base) = caps.get("ViewerAsset").or_else(|| caps.get("GetMesh2")).or_else(|| caps.get("GetMesh")) {
                     bases.insert(handle,base.clone());
                     if region == Some(handle) {
@@ -172,6 +189,7 @@ fn session(req: LoginRequest) -> i32 {
                 started = Instant::now();
                 region = Some(handle);
                 world.stream.base = bases.get(&handle).cloned();
+                world.images.base = image_bases.get(&handle).cloned();
                 let mut s = state();
                 s.scene = Some(Default::default());
                 s.generation += 1;
@@ -182,6 +200,7 @@ fn session(req: LoginRequest) -> i32 {
                 if region != Some(handle) { world.clear(&net); local = None; }
                 region = Some(handle);
                 world.stream.base = bases.get(&handle).cloned();
+                world.images.base = image_bases.get(&handle).cloned();
                 position = Some(p);
                 let mut s = state();
                 if s.stop { continue; }
@@ -192,11 +211,25 @@ fn session(req: LoginRequest) -> i32 {
                 crate::bridge::wake();
                 dirty = true;
             }
+            NetEvent::GltfOverrides {handle,local_id,sides} if Some(handle)==region => {
+                if sides.is_empty() { world.overrides.remove(&local_id); }
+                else if world.overrides.len()<16384 {
+                    let values=sides.into_iter().map(|(i,v)|(i,aurora_assets::material::PbrOverride::from_llsd(&v))).collect();
+                    world.overrides.insert(local_id,values);
+                }
+                dirty=true;
+            }
+            NetEvent::Appearance(a) => {
+                if let Some(te)=a.texture_entry {
+                    if world.appearances.len()<512 { world.appearances.insert(a.avatar_id,te); }
+                    dirty=true;
+                }
+            }
             NetEvent::ObjectUpdates { handle, objects: batch } if Some(handle) == region => {
                 for o in batch {
                     let id = o.local_id;
                     if Some(o.full_id) == agent { local = Some(id); }
-                    world.nodes.remove(&id);
+                    if world.nodes.remove(&id).is_some_and(|prev|prev.id!=o.full_id) { world.overrides.remove(&id); }
                     if world.nodes.len() >= 16384 && !o.is_avatar() { continue; }
                     if let Some(node) = crate::world::Node::from(o) { world.nodes.insert(id,node); }
                 }
@@ -216,6 +249,7 @@ fn session(req: LoginRequest) -> i32 {
             NetEvent::ObjectsKilled { handle, local_ids } if Some(handle) == region => {
                 for id in local_ids {
                     world.nodes.remove(&id);
+                    world.overrides.remove(&id);
                     if local==Some(id) { local=None; }
                 }
                 dirty = true;
