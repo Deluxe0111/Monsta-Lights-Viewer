@@ -1,4 +1,4 @@
-# Monsta Lights Android preview 0.8.0
+# Monsta Lights Android preview 0.8.1
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
@@ -23,13 +23,14 @@ Tap **Menu** or press controller Start on a phone. Back or B returns to the
 grid and then closes it. Movement input is suspended while the phone panel
 covers the world. The grid changes between two and three columns.
 
-On a recognised AYN Thor the menu tries to use the secondary secure display.
-Check that the sticks still move and turn while using the lower screen.
-The small **Menu** button on the world screen brings the interface back to
-the main display for this session. Use **Settings → Menu screen** to pick
-a screen manually or restore automatic routing. Only select a trusted screen.
-Main and automatic preferences persist, explicit display IDs are temporary.
-Check the fallback by switching the second screen off.
+On a recognised AYN Thor the viewer looks for the compact second display.
+Tap **Menu** or Start to return to the grid. **Close** hides the panel and
+**Menu** reopens it on the selected display. From the main panel, tap
+**Lower screen** to retry directly. Long-press **Menu** to force the main
+screen. Use **Settings → Menu screen** to restore automatic routing or
+choose a trusted display. Main and automatic preferences persist. Explicit
+display IDs are temporary. Check closing and reopening before and after
+login, stick input while using the panel, and unplugging a secondary screen.
 
 - **People** lists up to 100 other simulator avatars within 96 metres, nearest first.
 - **Local chat** keeps up to 80 messages in memory. Send speaks in nearby
@@ -73,8 +74,11 @@ Check the fallback by switching the second screen off.
    second account, then stop it and check that the pose clears. Switch
    first and third person and return from logout to the offline plaza.
    The preview uses the simulator's animation list and bundled walks and
-   runs. A missing clip can leave a neutral pose. Mesh joint overrides,
-   animation constraints and facial expression morphs are still pending.
+   runs. A missing clip can leave a neutral pose. The viewer applies worn mesh joint offsets
+   and locks. Only pelvis translation is enabled for animation tracks.
+   Check **Settings → Walk and run only** if custom poses distort a body.
+   This local playback switch leaves the simulator animation list alone.
+   Animation constraints and facial expression morphs are still pending.
    Clothing can clip. Colour maps are limited to 256 pixels with simple
    lighting and alpha cutouts. Turn a full circle within 24 metres of the centre and check for missing
    attachments and objects. Walk towards a distant chair to check that
