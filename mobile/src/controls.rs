@@ -1,6 +1,7 @@
 use glam::{Mat4, Vec2, Vec3};
 
 pub struct Camera {
+    pub live: bool,
     position: Vec2,
     yaw: f32,
     pitch: f32,
@@ -14,7 +15,7 @@ pub struct Camera {
 impl Default for Camera {
     fn default() -> Self {
         Self {
-            position: Vec2::new(-3.2, -8.6), yaw: 0.355, pitch: 0.19,
+            live: false, position: Vec2::new(-3.2, -8.6), yaw: 0.355, pitch: 0.19,
             stick: None, look: None, motion: Vec2::ZERO, pad: Vec2::ZERO, turn: Vec2::ZERO,
         }
     }
@@ -56,6 +57,7 @@ impl Camera {
     }
 
     pub fn cancel(&mut self) {
+        if self.live { crate::session::state().input.0 = Vec2::ZERO; }
         self.pad = Vec2::ZERO;
         self.turn = Vec2::ZERO;
         self.stick = None;
@@ -82,9 +84,13 @@ impl Camera {
         let (s, c) = self.yaw.sin_cos();
         let forward = Vec2::new(s, c);
         let velocity = Vec2::new(c, -s) * self.axes().x - forward * self.axes().y;
-        self.position = (self.position + velocity * seconds.min(0.05) * 4.).clamp_length_max(11.3);
+        if self.live {
+            crate::session::state().input = (self.axes(), self.yaw, self.pitch);
+        } else {
+            self.position = (self.position + velocity * seconds.min(0.05) * 4.).clamp_length_max(11.3);
+        }
         let dir = (forward * self.pitch.cos()).extend(self.pitch.sin());
-        let eye = self.position.extend(1.65);
+        let eye = if self.live { Vec3::Z * 0.65 } else { self.position.extend(1.65) };
         let view = glam::camera::rh::view::look_at_mat4(eye, eye + dir, Vec3::Z);
         glam::camera::rh::proj::directx::perspective_infinite_reverse(1.13, aspect, 0.07) * view
     }

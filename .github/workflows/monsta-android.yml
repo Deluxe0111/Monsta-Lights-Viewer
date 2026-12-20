@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: android-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -37,3 +37,8 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Monsta-Lights-arm64
+          path: mobile/out/Monsta-Lights.apk
+          if-no-files-found: error

@@ -1,0 +1,85 @@
+//! JNI calls run on Android's UI thread. The event loop owns the camera.
+use crate::{controls::Camera, session};
+use aurora_net::{login::{Platform, SL_MAIN_GRID, login_hash}, LoginRequest, StartLocation};
+use glam::Vec2;
+use jni::{JNIEnv, objects::{JClass,JString,JCharArray}, sys::jstring};
+use std::sync::Mutex;
+use winit::event_loop::EventLoopProxy;
+
+pub static WAKE: Mutex<Option<EventLoopProxy<()>>> = Mutex::new(None);
+static INPUT: Mutex<Vec<(i32,i32,[f32;4])>> = Mutex::new(Vec::new());
+
+pub fn wake() {
+    if let Ok(w) = WAKE.lock() {
+        if let Some(proxy) = w.as_ref() { let _ = proxy.send_event(()); }
+    }
+}
+
+pub fn apply(camera: &mut Camera) {
+    let Ok(mut input) = INPUT.lock() else { return };
+    for (kind,id,[x,y,z,w]) in input.drain(..) {
+        match kind {
+            0 => camera.down(id as u64, Vec2::new(x,y), z > 0.),
+            1 => camera.drag(id as u64, Vec2::new(x,y)),
+            2 => camera.up(id as u64),
+            3 => camera.sticks(Vec2::new(x,y), Vec2::new(z,w)),
+            _ => camera.cancel(),
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_input(
+    _: JNIEnv, _: JClass, kind:i32, id:i32, x:f32,y:f32,z:f32,w:f32,
+) {
+    if let Ok(mut q) = INPUT.lock() {
+        if q.len() >= 256 || kind == 4 {
+            q.clear();
+            q.push((4,0,[0.;4]));
+        }
+        if kind != 4 { q.push((kind,id,[x,y,z,w])); }
+    }
+    wake();
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_logout(_:JNIEnv,_:JClass) {
+    session::stop();
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_status(env:JNIEnv,_:JClass) -> jstring {
+    let s = session::state();
+    let code = format!("{}:{}",s.phase,s.region);
+    drop(s);
+    env.new_string(code).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_connect(
+    mut env:JNIEnv, _:JClass, user:JString, secret:JCharArray, code:JString, install:JString, version:JString,
+) {
+    let Ok(len) = env.get_array_length(&secret) else { return };
+    if !(1..=1024).contains(&len) { return; }
+    let mut chars = vec![0u16;len as usize];
+    if env.get_char_array_region(&secret, 0, &mut chars).is_err() { return; }
+    let password = match String::from_utf16(&chars) {
+        Ok(p) => login_hash(SL_MAIN_GRID, &p),
+        Err(_) => return,
+    };
+    chars.fill(0);
+    let Ok(user) = env.get_string(&user) else { return };
+    let Ok(code) = env.get_string(&code) else { return };
+    let Ok(install) = env.get_string(&install) else { return };
+    let Ok(version) = env.get_string(&version) else { return };
+    let seed = String::from(install);
+    session::start(LoginRequest {
+        login_uri: SL_MAIN_GRID.to_owned(), username: user.into(), password,
+        start: StartLocation::Last, agree_to_tos: false, read_critical: false,
+        mfa_token: code.into(), mfa_hash: String::new(),
+        mac: format!("{:x}", md5::compute(format!("mac:{seed}"))),
+        id0: format!("{:x}", md5::compute(format!("id0:{seed}"))),
+        last_exec: Default::default(), platform: Platform { version: version.into(), name: "Android".into() },
+        accepted_next_servers: Vec::new(),
+    });
+}

@@ -1,0 +1,23 @@
+<resources>
+    <string name="login">ログイン</string>
+    <string name="logout">ログアウト</string>
+    <string name="title">Second Life · メイングリッド</string>
+    <string name="warning">前回の場所に接続します。簡易表示のためアバターが不完全な場合があります。RLVa、HUD、チャットは未対応です。アプリを離れるとログアウトします。</string>
+    <string name="username">アカウント名</string>
+    <string name="password">パスワード</string>
+    <string name="mfa">認証コード（有効な場合）</string>
+    <string-array name="states">
+        <item>オフライン広場</item>
+        <item>ログイン中…</item>
+        <item>リージョンに接続中…</item>
+        <item>オンライン · プレビュー</item>
+        <item>ログアウト中…</item>
+        <item>新しい認証コードで再試行してください。</item>
+        <item>アカウント名とパスワードを確認してください。</item>
+        <item>デスクトップ版でお知らせを確認してください。</item>
+        <item>前回のセッションを終了中です。</item>
+        <item>接続できませんでした。再試行してください。</item>
+        <item>接続がタイムアウトしました。</item>
+        <item>切断されました。</item>
+    </string-array>
+</resources>

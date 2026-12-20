@@ -1,10 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.monstalights.preview" android:versionCode="1" android:versionName="0.1">
+    package="org.monstalights.preview" android:versionCode="2" android:versionName="0.2">
+    <uses-permission android:name="android.permission.INTERNET"/>
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="true"/>
-    <application android:label="Monsta Lights Preview" android:hasCode="false"
+    <application android:label="Monsta Lights Preview" android:hasCode="true"
         android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
-        <activity android:name="android.app.NativeActivity" android:exported="true"
+        <activity android:name="org.monstalights.preview.ViewerActivity" android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|density|uiMode">
             <meta-data android:name="android.app.lib_name" android:value="monsta"/>
             <intent-filter>

@@ -11,13 +11,22 @@ export CXX_aarch64_linux_android="$bin/aarch64-linux-android28-clang++"
 export CARGO_BUILD_JOBS=3
 export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
 export CMAKE_GENERATOR=Ninja
+jar="$ANDROID_HOME/platforms/android-35/android.jar"
+mkdir -p out/{gen,classes,dex}
+"$tools/aapt2" compile --dir res -o out/resources.zip
+"$tools/aapt2" link -I "$jar" --manifest AndroidManifest.xml --java out/gen -o out/raw.apk out/resources.zip
+javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar" -d out/classes ViewerActivity.java out/gen/org/monstalights/preview/R.java
+"$tools/d8" --min-api 28 --lib "$jar" --output out/dex out/classes/org/monstalights/preview/*.class
+(cd out/dex && zip -q -0 ../raw.apk classes.dex)
 cargo test --lib
 cargo build --locked --lib --target aarch64-linux-android
 mkdir -p out/lib/arm64-v8a
 "$bin/llvm-strip" -o out/lib/arm64-v8a/libmonsta.so target/aarch64-linux-android/debug/libmonsta.so
 "$bin/llvm-nm" -D out/lib/arm64-v8a/libmonsta.so > out/symbols.txt
 grep ' T ANativeActivity_onCreate$' out/symbols.txt
-"$tools/aapt2" link -I "$ANDROID_HOME/platforms/android-35/android.jar" --manifest AndroidManifest.xml -o out/raw.apk
+for method in input connect logout status; do
+    grep " T Java_org_monstalights_preview_ViewerActivity_${method}$" out/symbols.txt
+done
 cd out
 cp "$bin/../sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" lib/arm64-v8a/
 zip -q -0 raw.apk lib/arm64-v8a/*.so

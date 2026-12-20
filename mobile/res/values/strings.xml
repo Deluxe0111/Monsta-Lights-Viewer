@@ -1,0 +1,23 @@
+<resources>
+    <string name="login">Log in</string>
+    <string name="logout">Log out</string>
+    <string name="title">Second Life · Main grid</string>
+    <string name="warning">Connect at your last location. This preview shows simplified shapes. Your avatar may appear incomplete. No RLVa, HUDs or chat yet. Leaving the app ends the session.</string>
+    <string name="username">Account name (not display name)</string>
+    <string name="password">Password</string>
+    <string name="mfa">Authenticator code (if enabled)</string>
+    <string-array name="states">
+        <item>Offline plaza</item>
+        <item>Signing in…</item>
+        <item>Connecting to region…</item>
+        <item>Online · Preview</item>
+        <item>Logging out…</item>
+        <item>Enter a fresh authenticator code and try again.</item>
+        <item>Check your account name and password.</item>
+        <item>Review the required notice in the desktop viewer first.</item>
+        <item>Previous session closing. Please wait.</item>
+        <item>Login failed. Check your connection and try again.</item>
+        <item>Connection timed out.</item>
+        <item>Disconnected.</item>
+    </string-array>
+</resources>

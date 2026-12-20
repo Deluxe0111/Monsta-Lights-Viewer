@@ -1,0 +1,23 @@
+<resources>
+    <string name="login">Connexion</string>
+    <string name="logout">Déconnexion</string>
+    <string name="title">Second Life · Grille principale</string>
+    <string name="warning">Connexion au dernier emplacement. Formes simplifiées, avatar potentiellement incomplet. RLVa, HUD et chat indisponibles. Quitter ferme la session.</string>
+    <string name="username">Nom du compte</string>
+    <string name="password">Mot de passe</string>
+    <string name="mfa">Code de validation (si activé)</string>
+    <string-array name="states">
+        <item>Place hors ligne</item>
+        <item>Connexion…</item>
+        <item>Connexion à la région…</item>
+        <item>En ligne · Aperçu</item>
+        <item>Déconnexion…</item>
+        <item>Réessayez avec un nouveau code.</item>
+        <item>Vérifiez vos identifiants.</item>
+        <item>Consultez le message dans la version de bureau.</item>
+        <item>Fermeture de la session précédente.</item>
+        <item>Échec de connexion. Réessayez.</item>
+        <item>Délai dépassé.</item>
+        <item>Déconnecté.</item>
+    </string-array>
+</resources>

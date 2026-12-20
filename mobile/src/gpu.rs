@@ -65,12 +65,25 @@ impl Gpu {
         });
         let mesh = plaza();
         let vertices = device.create_buffer_init(&w::util::BufferInitDescriptor {
-            label: Some("Plaza"), contents: bytemuck::cast_slice(&mesh), usage: w::BufferUsages::VERTEX,
+            label: Some("Plaza"), contents: bytemuck::cast_slice(&mesh), usage: w::BufferUsages::VERTEX | w::BufferUsages::COPY_DST,
         });
         Ok(Self {
             surface, device, queue, config, depth: None, pipeline, camera,
             group, vertices, count: mesh.len() as u32,
         })
+    }
+
+    pub fn replace(&mut self, data: &[Vertex]) {
+        self.count = data.len() as u32;
+        if data.is_empty() { return; }
+        let bytes = bytemuck::cast_slice(data);
+        if self.vertices.size() < bytes.len() as u64 {
+            self.vertices = self.device.create_buffer(&w::BufferDescriptor {
+                label: Some("Live region"), size: (bytes.len() as u64).next_power_of_two(),
+                usage: w::BufferUsages::VERTEX | w::BufferUsages::COPY_DST, mapped_at_creation: false,
+            });
+        }
+        self.queue.write_buffer(&self.vertices, 0, bytes);
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {

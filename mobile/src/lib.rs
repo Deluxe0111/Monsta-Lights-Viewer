@@ -1,3 +1,5 @@
+mod session;
+mod bridge;
 mod controls;
 mod gpu;
 mod scene;
@@ -16,6 +18,7 @@ struct Preview {
     window: Option<Arc<Window>>,
     camera: controls::Camera,
     last: Option<Instant>,
+    revision: u64,
 }
 
 impl ApplicationHandler for Preview {
@@ -32,12 +35,19 @@ impl ApplicationHandler for Preview {
         let size = window.inner_size();
         gpu.resize(size.width, size.height);
         window.request_redraw();
+        self.revision = u64::MAX;
         self.window = Some(window);
         self.gpu = Some(gpu);
     }
 
+    fn user_event(&mut self, _: &ActiveEventLoop, _: ()) {
+        bridge::apply(&mut self.camera);
+        if let Some(window) = &self.window { window.request_redraw(); }
+    }
+
     fn suspended(&mut self, _: &ActiveEventLoop) {
         // Release the Vulkan surface before Android destroys its native window.
+        session::stop();
         self.gpu = None;
         self.window = None;
         self.camera.cancel();
@@ -67,6 +77,18 @@ impl ApplicationHandler for Preview {
                 window.request_redraw();
             }
             WindowEvent::RedrawRequested if size.width > 0 && size.height > 0 => {
+                let state = session::state();
+                if state.generation != self.revision {
+                    self.revision = state.generation;
+                    let snapshot = state.scene.clone();
+                    drop(state);
+                    if self.camera.live != snapshot.is_some() {
+                        self.camera.cancel();
+                        self.camera.live = snapshot.is_some();
+                    }
+                    if let Some(items) = snapshot { gpu.replace(&scene::live(&items)); }
+                    else { gpu.replace(&scene::plaza()); }
+                } else { drop(state); }
                 let now = Instant::now();
                 let dt = self.last.replace(now).map_or(0., |t| (now - t).as_secs_f32());
                 let vp = self.camera.advance(dt, size.width as f32 / size.height as f32);
@@ -95,7 +117,11 @@ fn fail(events: &ActiveEventLoop, err: impl std::fmt::Display) {
 }
 
 pub fn run(events: EventLoop<()>) -> Result<(), winit::error::EventLoopError> {
-    events.run_app(&mut Preview::default())
+    if let Ok(mut w) = bridge::WAKE.lock() { *w = Some(events.create_proxy()); }
+    let result = events.run_app(&mut Preview::default());
+    if let Ok(mut w) = bridge::WAKE.lock() { *w = None; }
+    session::stop();
+    result
 }
 
 #[cfg(target_os = "android")]
@@ -103,7 +129,7 @@ pub fn run(events: EventLoop<()>) -> Result<(), winit::error::EventLoopError> {
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     use winit::platform::android::EventLoopBuilderExtAndroid;
     android_logger::init_once(android_logger::Config::default()
-        .with_tag("MonstaLights").with_max_level(log::LevelFilter::Info));
+        .with_tag("MonstaLights").with_max_level(log::LevelFilter::Error).with_filter(android_logger::FilterBuilder::new().filter_module("monsta", log::LevelFilter::Error).build()));
     if let Err(err) = EventLoop::builder().with_android_app(app).build().and_then(run) {
         log::error!("Event loop failed: {err}");
     }
