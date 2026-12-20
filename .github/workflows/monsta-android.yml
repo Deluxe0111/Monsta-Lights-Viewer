@@ -25,7 +25,6 @@ jobs:
           rustup update stable --no-self-update
           rustup default stable
           rustup target add aarch64-linux-android
-          cargo install cargo-ndk --locked --version 4.1.2
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
       - name: Test and build offline APK
         working-directory: mobile

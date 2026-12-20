@@ -1,0 +1,92 @@
+use glam::{Mat4, Vec2, Vec3};
+
+pub struct Camera {
+    position: Vec2,
+    yaw: f32,
+    pitch: f32,
+    stick: Option<(u64, Vec2)>,
+    look: Option<(u64, Vec2)>,
+    motion: Vec2,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            position: Vec2::new(-3.2, -8.6), yaw: 0.355, pitch: 0.19,
+            stick: None, look: None, motion: Vec2::ZERO,
+        }
+    }
+}
+
+impl Camera {
+    pub fn down(&mut self, id: u64, point: Vec2, left: bool) {
+        let slot = if left { &mut self.stick } else { &mut self.look };
+        if slot.is_none() {
+            *slot = Some((id, point));
+        }
+    }
+
+    // Both axes are measured in units of the short side of the display.
+    pub fn drag(&mut self, id: u64, p: Vec2) {
+        if let Some((finger, start)) = self.stick {
+            if finger == id {
+                self.motion = ((p - start) * 7.).clamp_length_max(1.);
+            }
+        }
+        if let Some((finger, last)) = &mut self.look {
+            if *finger == id {
+                let delta = p - *last;
+                self.yaw += delta.x * 3.;
+                self.pitch = (self.pitch - delta.y * 3.).clamp(-1.45, 1.45);
+                *last = p;
+            }
+        }
+    }
+
+    pub fn up(&mut self, id: u64) {
+        if self.stick.is_some_and(|s| s.0 == id) {
+            self.stick = None;
+            self.motion = Vec2::ZERO;
+        }
+        if self.look.is_some_and(|s| s.0 == id) {
+            self.look = None;
+        }
+    }
+
+    pub fn cancel(&mut self) {
+        self.stick = None;
+        self.look = None;
+        self.motion = Vec2::ZERO;
+    }
+
+    pub fn moving(&self) -> bool {
+        self.motion.length_squared() > 0.0001
+    }
+
+    pub fn advance(&mut self, seconds: f32, aspect: f32) -> Mat4 {
+        let (s, c) = self.yaw.sin_cos();
+        let forward = Vec2::new(s, c);
+        let velocity = Vec2::new(c, -s) * self.motion.x - forward * self.motion.y;
+        self.position = (self.position + velocity * seconds.min(0.05) * 4.).clamp_length_max(11.3);
+        let dir = (forward * self.pitch.cos()).extend(self.pitch.sin());
+        let view = Mat4::look_to_rh(self.position.extend(1.65), dir, Vec3::Z);
+        Mat4::perspective_rh(1.13, aspect, 0.07, 50.) * view
+    }
+}
+
+#[test]
+fn independent_fingers_and_pause() {
+    let mut c = Camera::default();
+    c.down(2, Vec2::ZERO, true);
+    c.down(3, Vec2::X, false);
+    c.drag(2, -Vec2::Y);
+    c.drag(3, Vec2::ONE);
+    assert!(c.moving() && c.pitch < 0.);
+    c.up(3);
+    assert!(c.moving());
+    c.cancel();
+    let before = c.position;
+    assert!(c.advance(100., 0.5).is_finite());
+    assert_eq!(before, c.position);
+    assert!(!c.moving());
+}

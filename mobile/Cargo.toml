@@ -1,0 +1,29 @@
+[package]
+name = "monsta-mobile"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Keep the APK outside the desktop build graph.
+[workspace]
+
+[lib]
+name = "monsta"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+aurora-prim = { path = "../crates/aurora-prim" }
+glam = "0.34.1"
+bytemuck = { version = "1", features = ["derive"] }
+wgpu = "24.0.5"
+pollster = "0.4"
+winit = { version = "0.30.12", default-features = false, features = ["android-native-activity", "rwh_06", "x11"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
+log = "0.4"
+
+[profile.dev]
+debug = 0
+opt-level = 1

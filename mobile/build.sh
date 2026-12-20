@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Linux x86_64, JDK 17+, SDK 35, NDK r28+, stable Rust.
+set -euo pipefail
+cd "$(dirname "$0")"
+tools="${ANDROID_HOME:?}/build-tools/35.0.0"
+bin="${ANDROID_NDK_HOME:?}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android28-clang"
+export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+export AR_aarch64_linux_android="$bin/llvm-ar"
+cargo test --lib
+cargo build --locked --lib --target aarch64-linux-android
+mkdir -p out/lib/arm64-v8a
+"$bin/llvm-strip" -o out/lib/arm64-v8a/libmonsta.so target/aarch64-linux-android/debug/libmonsta.so
+"$bin/llvm-nm" -D out/lib/arm64-v8a/libmonsta.so > out/symbols.txt
+grep ' T ANativeActivity_onCreate$' out/symbols.txt
+"$tools/aapt2" link -I "$ANDROID_HOME/platforms/android-35/android.jar" --manifest AndroidManifest.xml -o out/raw.apk
+cd out
+zip -q -0 raw.apk lib/arm64-v8a/libmonsta.so
+"$tools/zipalign" -P 16 -f 4 raw.apk aligned.apk
+# A disposable key for local testing. No production signing credentials.
+if [[ ! -f preview.jks ]]; then
+    keytool -genkeypair -keystore preview.jks -alias preview -keyalg RSA -keysize 2048 \
+        -validity 365 -dname "CN=Monsta Preview" -storepass android -keypass android
+fi
+"$tools/apksigner" sign --ks preview.jks --ks-pass pass:android --out Monsta-Lights.apk aligned.apk
+"$tools/apksigner" verify --verbose Monsta-Lights.apk
+"$tools/zipalign" -c -P 16 4 Monsta-Lights.apk

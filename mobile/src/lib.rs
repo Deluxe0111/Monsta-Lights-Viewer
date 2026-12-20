@@ -1,0 +1,110 @@
+mod controls;
+mod gpu;
+mod scene;
+
+use std::{sync::Arc, time::Instant};
+use winit::{
+    application::ApplicationHandler,
+    event::{TouchPhase, WindowEvent},
+    event_loop::{ActiveEventLoop, EventLoop},
+    window::{Window, WindowId},
+};
+
+#[derive(Default)]
+struct Preview {
+    gpu: Option<gpu::Gpu>,
+    window: Option<Arc<Window>>,
+    camera: controls::Camera,
+    last: Option<Instant>,
+}
+
+impl ApplicationHandler for Preview {
+    fn resumed(&mut self, events: &ActiveEventLoop) {
+        if self.gpu.is_some() { return; }
+        let window = match events.create_window(Window::default_attributes()) {
+            Ok(window) => Arc::new(window),
+            Err(err) => return fail(events, err),
+        };
+        let mut gpu = match pollster::block_on(gpu::Gpu::new(window.clone())) {
+            Ok(g) => g,
+            Err(err) => return fail(events, err),
+        };
+        let size = window.inner_size();
+        gpu.resize(size.width, size.height);
+        window.request_redraw();
+        self.window = Some(window);
+        self.gpu = Some(gpu);
+    }
+
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        // Release the Vulkan surface before Android destroys its native window.
+        self.gpu = None;
+        self.window = None;
+        self.camera.cancel();
+        self.last = None;
+    }
+
+    fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) else { return };
+        if window.id() != id { return; }
+        let size = window.inner_size();
+        match event {
+            WindowEvent::CloseRequested => events.exit(),
+            WindowEvent::Resized(s) => {
+                self.camera.cancel();
+                gpu.resize(s.width, s.height);
+                window.request_redraw();
+            }
+            WindowEvent::Focused(false) => self.camera.cancel(),
+            WindowEvent::Touch(t) => {
+                let unit = size.width.min(size.height).max(1) as f32;
+                let p = glam::Vec2::new(t.location.x as f32, t.location.y as f32) / unit;
+                match t.phase {
+                    TouchPhase::Started => self.camera.down(t.id, p, t.location.x < size.width as f64 * 0.5),
+                    TouchPhase::Moved => self.camera.drag(t.id, p),
+                    TouchPhase::Ended | TouchPhase::Cancelled => self.camera.up(t.id),
+                }
+                window.request_redraw();
+            }
+            WindowEvent::RedrawRequested if size.width > 0 && size.height > 0 => {
+                let now = Instant::now();
+                let dt = self.last.replace(now).map_or(0., |t| (now - t).as_secs_f32());
+                let vp = self.camera.advance(dt, size.width as f32 / size.height as f32);
+                match gpu.draw(vp) {
+                    Ok(()) if self.camera.moving() => window.request_redraw(),
+                    Ok(()) => self.last = None,
+                    Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                        gpu.resize(size.width, size.height);
+                        window.request_redraw();
+                    }
+                    Err(wgpu::SurfaceError::Timeout) => window.request_redraw(),
+                    Err(err) => fail(events, err),
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn fail(events: &ActiveEventLoop, err: impl std::fmt::Display) {
+    #[cfg(target_os = "android")]
+    log::error!("Preview startup/render error: {err}");
+    #[cfg(not(target_os = "android"))]
+    eprintln!("{err}");
+    events.exit();
+}
+
+pub fn run(events: EventLoop<()>) -> Result<(), winit::error::EventLoopError> {
+    events.run_app(&mut Preview::default())
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+    android_logger::init_once(android_logger::Config::default()
+        .with_tag("MonstaLights").with_max_level(log::LevelFilter::Info));
+    if let Err(err) = EventLoop::builder().with_android_app(app).build().and_then(run) {
+        log::error!("Event loop failed: {err}");
+    }
+}
