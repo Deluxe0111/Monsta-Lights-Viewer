@@ -1,10 +1,10 @@
-# Monsta Lights Android preview 0.3.0
+# Monsta Lights Android preview 0.4.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. There is no RLVa enforcement,
-HUD, chat, terrain, textures, inventory or outfit management in this build.
+HUD, chat, terrain, inventory or outfit management in this build.
 
 ## Install and check input
 
@@ -29,12 +29,15 @@ HUD, chat, terrain, textures, inventory or outfit management in this build.
    person, then **3P** to switch back. Check that your own body disappears
    in first person and reappears in third person. If a wall blocks the
    camera, use first person to move clear.
-4. Watch the **Meshes** count for a minute. It shows cached mesh instances
-   among the nearby candidates, including repeated uses of one asset. Other
-   prim types are generated separately. **Others** counts nearby avatars.
-   Verify a linked object, a mesh object and a second avatar in a familiar
-   place. If geometry stays missing, note both counts and the camera mode.
-5. Expect solid colours, a neutral base body and a static pose. Rigged
+4. Watch the counters for a minute, then turn around. **Mesh** reports
+   candidate instances with submitted triangles, cached instances and total
+   requested instances, in that order. Offscreen and occluded geometry can
+   still be submitted. **Tex** shows resident colour maps used by the batch
+   and unique maps selected for streaming (up to 191). **PBR** counts faces
+   with a resolved material, including solid colours. **Others** counts
+   nearby avatars. Check a printed sign, the floor and a PBR garment.
+5. Expect a 256-pixel maximum colour map, simple lighting, cutout transparency
+   and a static pose. No normal or metallic maps are fetched. Rigged
    attachments use the shared skeleton without avatar-specific shape
    adjustments. Clothes may clip or be absent. The preview does not repair
    missing outfit parts as seen by other clients.
@@ -49,7 +52,7 @@ action taken. Never include credentials, codes or private session data.
 
 ## Build locally
 
-Use Linux x86-64, stable Rust, JDK 17 or later, CMake, Ninja, zip, Android SDK platform 35,
+Use Linux x86-64, stable Rust, a Vulkan driver (Mesa software Vulkan works), JDK 17 or later, CMake, Ninja, zip, Android SDK platform 35,
 Build Tools 35.0.0 and NDK r28. Set ANDROID_HOME to the SDK and
 ANDROID_NDK_HOME to the NDK directory. From the repository root run
 
