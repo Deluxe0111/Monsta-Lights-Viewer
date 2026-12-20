@@ -15,7 +15,7 @@ jar="$ANDROID_HOME/platforms/android-35/android.jar"
 mkdir -p out/{gen,classes,dex}
 "$tools/aapt2" compile --dir res -o out/resources.zip
 "$tools/aapt2" link -I "$jar" --manifest AndroidManifest.xml --java out/gen -o out/raw.apk out/resources.zip
-javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar" -d out/classes ViewerActivity.java out/gen/org/monstalights/preview/R.java
+javac -encoding UTF-8 --release 8 -classpath "$jar" -d out/classes ViewerActivity.java out/gen/org/monstalights/preview/R.java
 "$tools/d8" --min-api 28 --lib "$jar" --output out/dex out/classes/org/monstalights/preview/*.class
 (cd out/dex && zip -q -0 ../raw.apk classes.dex)
 cargo test --lib
