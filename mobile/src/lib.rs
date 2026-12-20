@@ -1,4 +1,5 @@
 mod settings;
+mod disk;
 mod joint_overrides;
 mod menu;
 mod shape;
@@ -28,10 +29,25 @@ struct Preview {
     window: Option<Arc<Window>>,
     camera: controls::Camera,
     last: Option<Instant>,
+    presented: Option<Instant>,
+    deadline: Option<Instant>,
     revision: u64,
 }
 
 impl ApplicationHandler for Preview {
+    fn about_to_wait(&mut self,events:&ActiveEventLoop) {
+        use winit::event_loop::ControlFlow;
+        if let Some(t)=self.deadline {
+            if t>Instant::now() {
+                events.set_control_flow(ControlFlow::WaitUntil(t));
+                return;
+            }
+            self.deadline=None;
+            if let Some(w)=&self.window { w.request_redraw(); }
+        }
+        events.set_control_flow(ControlFlow::Wait);
+    }
+
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.gpu.is_some() { return; }
         let window = match events.create_window(Window::default_attributes()) {
@@ -58,6 +74,8 @@ impl ApplicationHandler for Preview {
     fn suspended(&mut self, _: &ActiveEventLoop) {
         // Release the Vulkan surface before Android destroys its native window.
         session::stop();
+        self.deadline=None;
+        self.presented=None;
         self.gpu = None;
         self.window = None;
         self.camera.cancel();
@@ -88,6 +106,10 @@ impl ApplicationHandler for Preview {
             }
             WindowEvent::RedrawRequested if size.width > 0 && size.height > 0 => {
                 let state = session::state();
+                let now=Instant::now();
+                self.deadline=self.presented.and_then(|prev|state.settings.next_frame(prev,now));
+                if self.deadline.is_some(){ return; }
+                self.presented=Some(now);
                 self.camera.settings=state.settings;
                 if state.generation != self.revision {
                     self.revision = state.generation;

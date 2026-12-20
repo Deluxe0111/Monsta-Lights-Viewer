@@ -16,6 +16,7 @@ pub struct Stream {
     pub settings:crate::settings::Settings,
     pub base: Option<String>,
     next: u64,
+    reads:crate::disk::Reads,
     waiting: HashMap<u64,(Key,Stage)>,
     retry: HashMap<Key,Instant>,
     cache: HashMap<Key,(Model,u64)>,
@@ -28,6 +29,14 @@ enum Stage {
     Header,
     Geometry(Span,Option<Span>),
     Skin(Span,Vec<u8>),
+}
+
+fn disk_key((id,lod):Key)->String {format!("mesh-{id}-{lod}")}
+fn unpack(bytes:&[u8])->Option<(&[u8],Option<&[u8]>)>{
+    let n=u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
+    let (geo,skin)=bytes.get(4..)?.split_at_checked(n)?;
+    if n==0 || n>MAX_BLOCK || skin.len()>MAX_BLOCK {return None}
+    Some((geo,(!skin.is_empty()).then_some(skin)))
 }
 
 fn url(base:&str, id:Uuid) -> String {
@@ -68,7 +77,10 @@ impl Stream {
         if !key.0.is_nil() && self.waiting.len()<(self.settings.fetch as usize) && !self.cache.contains_key(&key)
             && !self.waiting.values().any(|v|v.0==key)
             && !self.retry.get(&key).is_some_and(|t|t.elapsed()<Duration::from_secs(15)) {
-            self.request(net,key,Stage::Header,(0,4096));
+            if self.settings.disk!=0 && self.base.is_some() && self.reads.start(disk_key(key),self.next+1){
+                self.next+=1;
+                self.waiting.insert(self.next,(key,Stage::Header));
+            }else{self.request(net,key,Stage::Header,(0,4096));}
         }
     }
 
@@ -85,6 +97,13 @@ impl Stream {
 
     pub fn poll(&mut self, net:&NetClient, images:&mut crate::surface::Images,motions:&mut crate::motion::Motions) -> bool {
         let mut changed = images.drain(net);
+        for _ in 0..16 {
+            let Some((serial,data))=self.reads.poll() else{break};
+            let Some((id,_))=self.waiting.remove(&serial) else{continue};
+            if data.as_deref().and_then(unpack).is_some_and(|(g,s)|self.install(id,g,s)){
+                changed=true;
+            }else{self.request(net,id,Stage::Header,(0,4096));}
+        }
         for _ in 0..16 {
             let Ok(r) = net.fetch_results.try_recv() else { break };
             if r.key >= 1<<63 { images.accept(net,r); changed = true; continue; }
@@ -133,6 +152,16 @@ impl Stream {
     }
 
     fn finish(&mut self,id:Key,geo:&[u8],skin:Option<&[u8]>) -> bool {
+        if !self.install(id,geo,skin){return false}
+        if self.settings.disk!=0 {
+            let mut data=(geo.len() as u32).to_le_bytes().to_vec();
+            data.extend_from_slice(geo);
+            data.extend_from_slice(skin.unwrap_or_default());
+            crate::disk::put(disk_key(id),data);
+        }
+        true
+    }
+    fn install(&mut self,id:Key,geo:&[u8],skin:Option<&[u8]>)->bool{
         let Ok(faces) = decode_mesh_lod(geo) else { return false };
         let model = imported(faces,skin.and_then(|s| decode_skin(s).ok()));
         let size = model.bytes();
@@ -189,4 +218,12 @@ fn offline_medium_lod_decodes_into_indexed_triangles() {
     assert_eq!(face.indices.len(),3);
     assert_eq!(face.points.len(),3);
     assert_eq!(face.points[1],[0.5,-0.5,-0.5]);
+}
+
+#[test]
+fn disk_mesh_preserves_skin_and_lod(){
+    let id=Uuid::nil();
+    assert_ne!(disk_key((id,2)),disk_key((id,3)));
+    assert!(unpack(&[255,255,255,255]).is_none());
+    assert_eq!(unpack(&[1,0,0,0,9,4]),Some((&[9][..],Some(&[4][..]))));
 }

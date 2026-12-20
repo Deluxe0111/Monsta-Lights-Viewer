@@ -33,6 +33,8 @@ pub fn start(req: LoginRequest, restore:bool) {
     let mut s = state();
     if (1..=4).contains(&s.phase) { return; }
     s.menu=Default::default();
+    s.menu.hide_objects=s.settings.objects==0;
+    s.menu.speech=s.settings.speech;
     s.phase = 1;
     s.first = false;
     s.loaded = 0;
@@ -105,6 +107,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
     let mut names: HashMap<u64,String> = HashMap::new();
     let mut outfit:Option<crate::outfit::Restore>=None;
     let mut world = crate::world::World::default();
+    let mut running=None;
     let mut last_yaw = f32::NAN;
     let mut bases = HashMap::new();
     let mut image_bases = HashMap::new();
@@ -176,6 +179,10 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 world.images.settings=settings;
                 world.stream.settings=settings;
                 let mut c = controls(origin,input);
+                if running!=Some(settings.run) {
+                    net.send(NetCommand::SetAlwaysRun(settings.run!=0));
+                    running=Some(settings.run);
+                }
                 c.far=settings.draw as f32;
                 c.camera_center=origin+crate::controls::eye_offset(c.camera_at,first,settings);
                 net.set_controls(c);
@@ -227,6 +234,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                         .map(|f|crate::outfit::Restore::new(login.agent_id,f.id));
                 }
                 agent = Some(login.agent_id);
+                running=None;
                 region = Some(login.region_handle());
                 let mut s = state();
                 if !s.stop { s.phase = 2; }
@@ -253,6 +261,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 local = None;
                 position = None;
                 started = Instant::now();
+                running=None;
                 region = Some(handle);
                 world.stream.base = bases.get(&handle).cloned();
                 world.images.base = image_bases.get(&handle).cloned();
@@ -264,6 +273,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
             }
             NetEvent::AgentMovementComplete { handle, position: p, .. } if p.is_finite() => {
                 if region != Some(handle) { outfit=None; world.clear(&net); local = None; }
+                running=None;
                 region = Some(handle);
                 world.stream.base = bases.get(&handle).cloned();
                 world.images.base = image_bases.get(&handle).cloned();

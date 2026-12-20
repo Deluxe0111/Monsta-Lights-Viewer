@@ -27,6 +27,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     boolean first,stats=true;
     Options options;
     void applyOptions(){
+        last="";
         stats=options.on(Options.Key.STATS);
         updateLabel();
         root.setKeepScreenOn(options.on(Options.Key.AWAKE));
@@ -188,7 +189,26 @@ public final class ViewerActivity extends NativeActivity implements InputManager
             if(e.getAction()==KeyEvent.ACTION_UP)menu.back();
             return true;
         }
-        return false;
+        if(!online() || (menu!=null && (lower==null || menu.editing())))return false;
+        Options.Key binding;
+        switch(e.getKeyCode()){
+            case KeyEvent.KEYCODE_BUTTON_X:binding=Options.Key.BIND_X;break;
+            case KeyEvent.KEYCODE_BUTTON_Y:binding=Options.Key.BIND_Y;break;
+            case KeyEvent.KEYCODE_BUTTON_L1:binding=Options.Key.BIND_L1;break;
+            case KeyEvent.KEYCODE_BUTTON_R1:binding=Options.Key.BIND_R1;break;
+            default:return false;
+        }
+        int shortcut=options.get(binding);
+        if(shortcut==0)return false;
+        if(e.getAction()==KeyEvent.ACTION_UP && !e.isCanceled()){
+            if(shortcut==1)setCamera(!first);
+            else if(shortcut==4)input(6,0,0,0,0,0);
+            else{
+                if(menu==null)toggleMenu();
+                if(menu!=null)menu.open(new int[]{0,0,2,1,0,3,6,5}[shortcut]);
+            }
+        }
+        return true;
     }
     public void onDisplayAdded(int id){attachScreen(false);}
     public void onDisplayChanged(int id){attachScreen(false);}
@@ -214,7 +234,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
                     int end = live.lastIndexOf('\n');
                     if (end >= 0) {
                         String[] counts = live.substring(end+1).split("  ·  ");
-                        detail = "  " + live.substring(0,end);
+                        detail = options.on(Options.Key.PRIVATE_BAR)?"":"  " + live.substring(0,end);
                         if (counts.length == 4) detail += "\n" + getString(R.string.stats,counts[0],counts[1],counts[2],counts[3]);
                     }
                 }
@@ -387,6 +407,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     @Override protected void onResume() {
         super.onResume();
         active=true;
+        command(10,getCacheDir().getAbsolutePath());
         options.apply();
         displays.registerDisplayListener(this,main);
         attachScreen(false);

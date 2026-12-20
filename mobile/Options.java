@@ -27,7 +27,18 @@ final class Options {
         FONT("font",R.string.opt_font,6,12,24,1,15," sp",-1,-1),
         AUTOSCROLL("autoscroll",R.string.opt_autoscroll,6,0,1,1,1,"",-1,-1),
         OBJECTS("objects",R.string.opt_objects,6,0,1,1,1,"",-1,-1),
-        PEOPLE_RANGE("people_range",R.string.opt_people_range,6,8,96,8,96," m",-1,-1);
+        PEOPLE_RANGE("people_range",R.string.opt_people_range,6,8,96,8,96," m",-1,-1),
+        FPS("fps",R.string.opt_fps,1,0,6,1,4,"",2,3),
+        SHOULDER("shoulder",R.string.opt_shoulder,3,-100,100,5,0,"cm",-1,-1),
+        RUN("run",R.string.opt_run,4,0,1,1,0,"",-1,-1),
+        BIND_X("bind_x",R.string.opt_bind_x,4,0,7,1,1,"",-1,-1),
+        BIND_Y("bind_y",R.string.opt_bind_y,4,0,7,1,2,"",-1,-1),
+        BIND_L1("bind_l1",R.string.opt_bind_l1,4,0,7,1,3,"",-1,-1),
+        BIND_R1("bind_r1",R.string.opt_bind_r1,4,0,7,1,4,"",-1,-1),
+        SPEECH("speech",R.string.opt_speech,6,0,2,1,1,"",-1,-1),
+        HOME("home",R.string.opt_home,7,0,1,1,0,"",-1,-1),
+        PRIVATE_BAR("private_bar",R.string.opt_private_bar,7,0,1,1,0,"",-1,-1),
+        DISK("disk",R.string.opt_disk,7,0,8,1,2,"",-1,-1);
         final String name,unit;
         final int title,section,min,max,step,initial,saver,balanced;
         Key(String name,int title,int section,int min,int max,int step,int initial,String unit,int saver,int balanced) {

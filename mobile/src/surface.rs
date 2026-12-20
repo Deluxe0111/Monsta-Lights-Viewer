@@ -87,6 +87,12 @@ fn decode(data:&[u8],preview:bool) -> Option<Pixels> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key { Material(Uuid), Texture(Uuid) }
+impl Key {
+    fn disk(self)->String {match self{
+        Key::Texture(id)=>format!("texture-{id}"),
+        Key::Material(id)=>format!("material-{id}"),
+    }}
+}
 struct Job { key:Key, prefix:Vec<u8>, bake:bool }
 enum ResultData { Image(Option<Pixels>,Vec<u8>), Material(Option<PbrMaterial>) }
 
@@ -107,6 +113,7 @@ pub struct Images {
     clock:u64,
     materials:HashMap<Uuid,PbrMaterial>,
     slots:HashMap<Uuid,(u32,Arc<Pixels>,u64)>,
+    reads:crate::disk::Reads,
     jobs:HashMap<u64,Job>,
     retry:HashMap<Key,Instant>,
     tx:mpsc::Sender<(u64,ResultData)>,
@@ -117,7 +124,7 @@ impl Default for Images {
     fn default()->Self {
         let (tx,rx)=mpsc::channel();
         Self {settings:Default::default(),base:None,service:String::new(),bakes:HashMap::new(),fallback:HashSet::new(),serial:1<<63,clock:0,materials:HashMap::new(),slots:HashMap::new(),
-              jobs:HashMap::new(),retry:HashMap::new(),tx,rx}
+              reads:Default::default(),jobs:HashMap::new(),retry:HashMap::new(),tx,rx}
     }
 }
 
@@ -159,6 +166,9 @@ impl Images {
     }
 
     fn request(&mut self,net:&NetClient,key:Key,prefix:Vec<u8>) {
+        self.load(net,key,prefix,true);
+    }
+    fn load(&mut self,net:&NetClient,key:Key,prefix:Vec<u8>,lookup:bool) {
         let Some(base)=&self.base else { return };
         if self.jobs.len()>=MAX_JOBS.min(self.settings.fetch as usize) || self.jobs.values().any(|j| j.key==key)
             || self.retry.get(&key).is_some_and(|t| t.elapsed()<Duration::from_secs(60)) { return; }
@@ -172,6 +182,11 @@ impl Images {
         let bake=source.is_some();
         let url=source.unwrap_or_else(||format!("{base}{join}{kind}={id}"));
         self.serial+=1;
+        if lookup && self.settings.disk!=0 && start==0 && !matches!(key,Key::Texture(id) if self.bakes.contains_key(&id))
+            && self.reads.start(key.disk(),self.serial) {
+            self.jobs.insert(self.serial,Job{key,prefix,bake});
+            return;
+        }
         net.fetcher.request(FetchRequest {
             key:self.serial, url,
             range:Some(ByteRange {start,end:Some(len-1)}),lane:Lane::Bulk,accept,priority,
@@ -192,18 +207,38 @@ impl Images {
             },
             _=>{ let bake=job.bake; self.jobs.remove(&serial); self.failed(key,bake); return; }
         };
+        let persist=self.settings.disk!=0 && !partial && !job.bake &&
+            !matches!(key,Key::Texture(id) if self.bakes.contains_key(&id));
+        self.decode_job(serial,key,bytes,partial,persist,net);
+    }
+
+    fn decode_job(&self,serial:u64,key:Key,bytes:Vec<u8>,partial:bool,persist:bool,net:&NetClient){
         let sender=self.tx.clone();
         net.runtime().spawn_blocking(move || {
+            let mut bytes=bytes;
             let result=match key {
                 Key::Material(_)=>ResultData::Material(aurora_assets::parse_material_asset(&bytes).ok()),
-                Key::Texture(_)=>ResultData::Image(decode(&bytes,partial),if partial {bytes} else {Vec::new()}),
+                Key::Texture(_)=>ResultData::Image(decode(&bytes,partial),if partial {std::mem::take(&mut bytes)} else {Vec::new()}),
             };
+            if persist && matches!(&result,ResultData::Material(Some(_))|ResultData::Image(Some(_),_)){
+                crate::disk::put(key.disk(),bytes);
+            }
             let _=sender.send((serial,result));
         });
     }
 
     pub fn drain(&mut self,net:&NetClient) -> bool {
         let mut changed=false;
+        while let Some((serial,data))=self.reads.poll(){
+            let Some(job)=self.jobs.get(&serial) else{continue};
+            let key=job.key;
+            if let Some(bytes)=data.filter(|b|b.len()<=MAX_IMAGE as usize){
+                self.decode_job(serial,key,bytes,false,false,net);
+            }else{
+                self.jobs.remove(&serial);
+                self.load(net,key,Vec::new(),false);
+            }
+        }
         while let Ok((serial,result))=self.rx.try_recv() {
             let Some(job)=self.jobs.remove(&serial) else { continue };
             changed=true;

@@ -31,6 +31,8 @@ impl Camera {
         self.pitch = if live { -0.18 } else { 0.19 };
     }
 
+    pub fn reset_pitch(&mut self) { self.pitch=if self.first {0.} else if self.live {-0.18} else {0.19}; }
+
     pub fn down(&mut self, id: u64, point: Vec2, left: bool) {
         let slot = if left != (self.settings.swap_touch!=0) { &mut self.stick } else { &mut self.look };
         if slot.is_none() {
@@ -91,8 +93,8 @@ impl Camera {
 
     pub fn advance(&mut self, seconds: f32, aspect: f32) -> Mat4 {
         let gain=self.settings.pad_speed as f32/100.;
-        self.yaw += gain*self.turn.x * 2.6 * seconds.min(0.05);
-        self.pitch = (self.pitch - self.turn.y * gain * (if self.settings.invert_pad!=0 {-1.9} else {1.9}) * seconds.min(0.05)).clamp(-1.45, 1.45);
+        self.yaw += gain*self.turn.x * 2.6 * seconds.min(0.1);
+        self.pitch = (self.pitch - self.turn.y * gain * (if self.settings.invert_pad!=0 {-1.9} else {1.9}) * seconds.min(0.1)).clamp(-1.45, 1.45);
         let (s, c) = self.yaw.sin_cos();
         let forward = Vec2::new(s, c);
         let velocity = Vec2::new(c, -s) * self.axes().x - forward * self.axes().y;
@@ -101,7 +103,7 @@ impl Camera {
             s.input = (self.axes(), self.yaw, self.pitch);
             s.first = self.first;
         } else {
-            self.position = (self.position + velocity * seconds.min(0.05) * 4.).clamp_length_max(11.3);
+            self.position = (self.position + velocity * seconds.min(0.1) * 4.).clamp_length_max(11.3);
         }
         let dir = (forward * self.pitch.cos()).extend(self.pitch.sin());
         let eye = if self.live { eye_offset(dir, self.first,self.settings) } else { self.position.extend(1.65) };
@@ -148,7 +150,8 @@ fn sticks_reject_drift_and_release_on_cancel() {
 
 // Keep the simulator interest camera and the rendered eye at the same point.
 pub fn eye_offset(dir: Vec3, first: bool,settings:crate::settings::Settings) -> Vec3 {
-    if first { Vec3::Z * 0.65 } else { Vec3::Z * (settings.elevation as f32/100.) - dir * settings.boom_m() }
+    if first { Vec3::Z * 0.65 } else { Vec3::Z * (settings.elevation as f32/100.) - dir * settings.boom_m()
+        + dir.cross(Vec3::Z).normalize_or_zero() * (settings.shoulder as f32/100.) }
 }
 
 #[test]
@@ -177,4 +180,11 @@ fn adjusted_controls_and_camera_are_live() {
     assert!(c.pitch>before);
     c.settings.boom=525;
     assert_eq!(eye_offset(Vec3::Y,false,c.settings).y,-5.25);
+}
+
+#[test]
+fn shoulder_only_moves_third_person(){
+    let settings=crate::settings::Settings{shoulder:50,..Default::default()};
+    assert_eq!(eye_offset(Vec3::Y,false,settings).x,0.5);
+    assert_eq!(eye_offset(Vec3::Y,true,settings).x,0.);
 }

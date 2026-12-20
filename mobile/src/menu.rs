@@ -15,6 +15,7 @@ pub struct Menu {
     pub location:String,
     chat:VecDeque<(bool,String)>,
     pub hide_objects:bool,
+    pub speech:i32,
     places:HashMap<Uuid,(String,Uuid)>,
     pub requested:bool,
     pub pending:bool,
@@ -48,7 +49,9 @@ impl Menu {
                     if channel==0 || body.trim().is_empty() {return false;}
                     (channel,body)
                 } else {(0,value)};
-                self.commands.push_back(NetCommand::Chat{message:message.to_owned(),channel,chat_type:ChatType::Normal});
+                self.commands.push_back(NetCommand::Chat{message:message.to_owned(),channel,chat_type:match (channel,self.speech) {
+                    (0,0)=>ChatType::Whisper,(0,2)=>ChatType::Shout,_=>ChatType::Normal
+                }});
             }
             3 if !self.pending=>{self.requested=true;self.failed=false;}
             4 if self.teleport!=1=>{
@@ -141,4 +144,13 @@ fn object_filter_is_reversible_and_clear_empties_history() {
     assert_eq!(m.snapshot(2).lines().count(),2);
     assert!(m.command(9,""));
     assert!(m.snapshot(2).is_empty());
+}
+
+#[test]
+fn volume_only_changes_public_speech(){
+    let mut menu=Menu{speech:2,..Default::default()};
+    assert!(menu.command(2,"hello"));
+    assert!(matches!(menu.commands.pop_front(),Some(NetCommand::Chat{chat_type:ChatType::Shout,..})));
+    assert!(menu.command(2,"/11 hello"));
+    assert!(matches!(menu.commands.pop_front(),Some(NetCommand::Chat{channel:11,chat_type:ChatType::Normal,..})));
 }

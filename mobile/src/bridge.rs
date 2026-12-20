@@ -24,6 +24,7 @@ pub fn apply(camera: &mut Camera) {
             1 => camera.drag(id as u64, Vec2::new(x,y)),
             2 => camera.up(id as u64),
             3 => camera.sticks(Vec2::new(x,y), Vec2::new(z,w)),
+            6 => camera.reset_pitch(),
             5 if camera.live => camera.first = id != 0,
             _ => camera.cancel(),
         }
@@ -77,9 +78,10 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_connect(
     let Ok(install) = env.get_string(&install) else { return };
     let Ok(version) = env.get_string(&version) else { return };
     let seed = String::from(install);
+    let home=session::state().settings.home!=0;
     session::start(LoginRequest {
         login_uri: SL_MAIN_GRID.to_owned(), username: user.into(), password,
-        start: StartLocation::Last, agree_to_tos: false, read_critical: false,
+        start: if home {StartLocation::Home} else {StartLocation::Last}, agree_to_tos: false, read_critical: false,
         mfa_token: code.into(), mfa_hash: String::new(),
         mac: format!("{:x}", md5::compute(format!("mac:{seed}"))),
         id0: format!("{:x}", md5::compute(format!("id0:{seed}"))),
@@ -99,10 +101,14 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_panel(env:JN
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_command(mut env:JNIEnv,_:JClass,kind:i32,value:JString)->u8 {
     let Ok(v)=env.get_string(&value) else {return 0};
+    if kind==10 {return u8::from(crate::disk::init(String::from(v)) && crate::disk::limit(session::state().settings.disk))}
+    if kind==11 {return u8::from(crate::disk::clear())}
     let mut s=session::state();
     if kind==8 {
         let Some(settings)=crate::settings::Settings::parse(&String::from(v)) else {return 0};
+        if settings.disk!=s.settings.disk && !crate::disk::limit(settings.disk) {return 0}
         s.settings=settings;
+        s.menu.speech=settings.speech;
         s.menu.hide_objects=settings.objects==0;
         drop(s);
         wake();

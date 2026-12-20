@@ -165,11 +165,15 @@ final class MenuPanel extends LinearLayout {
         if(page==3) ViewerActivity.command(3,"");
         tick();
     }
+    boolean editing(){return (compose!=null && compose.length()>0) || findFocus() instanceof EditText;}
+    private String speechLabel(int n){
+        return str(new int[]{R.string.whisper_mode,R.string.normal_mode,R.string.shout_mode}[n]);
+    }
     private void composer() {
         footer=row();compose=new EditText(c);
         compose.setTextSize(host.options.get(Options.Key.FONT));
         compose.setTextColor(INK);compose.setHintTextColor(MUTED);
-        compose.setHint(R.string.say);compose.setSingleLine(true);
+        compose.setHint(str(R.string.say)+" · "+speechLabel(host.options.get(Options.Key.SPEECH)));compose.setSingleLine(true);
         compose.setSaveEnabled(false);
         compose.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         compose.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
@@ -236,9 +240,9 @@ final class MenuPanel extends LinearLayout {
         }
     }
     private static final int[] SECTIONS={R.string.settings,R.string.graphics,R.string.avatars,
-        R.string.camera,R.string.controls,R.string.interface_title,R.string.chat_people};
+        R.string.camera,R.string.controls,R.string.interface_title,R.string.chat_people,R.string.general_tab};
     private static final int[] HELP={0,R.string.graphics_note,R.string.avatar_note,R.string.camera_note,
-        R.string.control_note,R.string.display_note,R.string.chat_note};
+        R.string.control_note,R.string.display_note,R.string.chat_note,R.string.general_tip};
     private static final int[] PROFILES={R.string.saver,R.string.balanced,R.string.high,R.string.custom};
     private int section;
     private boolean confirming;
@@ -285,12 +289,21 @@ final class MenuPanel extends LinearLayout {
         line(card);
     }
     private String formatValue(Options.Key key,int value){
+        switch(key){
+            case FPS:return value==0?str(R.string.auto_fps):new int[]{0,15,30,45,60,90,120}[value]+" FPS";
+            case DISK:return (value*256)+" MiB";
+            case SPEECH:return speechLabel(value);
+            case BIND_X:case BIND_Y:case BIND_L1:case BIND_R1:
+                return str(new int[]{R.string.unbound,R.string.switch_view,R.string.near_chat,
+                    R.string.people,R.string.centre_view,R.string.landmarks,R.string.settings,R.string.region}[value]);
+            default:break;
+        }
         if(key.unit.equals("cm"))return String.format(Locale.getDefault(),"%.2f m",value/100.);
         return value+key.unit;
     }
     private void category(int i){
         LinearLayout card=row();card.setMinimumHeight(dp(64));card.setPadding(dp(12),dp(3),dp(8),dp(3));
-        int[] icons={0,5,1,4,6,3,2};
+        int[] icons={0,5,1,4,6,3,2,6};
         card.addView(new Glyph(c,icons[i]),new LayoutParams(dp(28),dp(28)));
         LinearLayout words=new LinearLayout(c);words.setOrientation(VERTICAL);
         TextView name=label(str(SECTIONS[i]),16,INK);name.setTypeface(Typeface.DEFAULT_BOLD);
@@ -324,7 +337,25 @@ final class MenuPanel extends LinearLayout {
                 presets.addView(pick,lp);
             }
             line(presets);notice(R.string.preset_note);
+            EditText search=new EditText(c);
+            search.setSingleLine(true);search.setHint(R.string.search_pref);
+            search.setTextColor(INK);search.setHintTextColor(MUTED);search.setSaveEnabled(false);
+            line(search);
+            int start=content.getChildCount();
             for(int i=1;i<SECTIONS.length;i++)category(i);
+            search.addTextChangedListener(new android.text.TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int a,int b,int d){}
+                public void onTextChanged(CharSequence s,int a,int b,int d){}
+                public void afterTextChanged(android.text.Editable value){
+                    String q=value.toString().trim().toLowerCase(Locale.ROOT);
+                    for(int i=1;i<SECTIONS.length;i++){
+                        boolean match=(str(SECTIONS[i])+" "+str(HELP[i])).toLowerCase(Locale.ROOT).contains(q);
+                        for(Options.Key k:Options.Key.values())if(k.section==i &&
+                            str(k.title).toLowerCase(Locale.ROOT).contains(q))match=true;
+                        content.getChildAt(start+i-1).setVisibility(match?VISIBLE:GONE);
+                    }
+                }
+            });
         }else{
             if(section==5){
                 notice(R.string.menu_display);
@@ -335,6 +366,12 @@ final class MenuPanel extends LinearLayout {
             if(section==1)notice(R.string.quality_note);
             if(section==2 || section==6)notice(R.string.distance_note);
             for(Options.Key k:Options.Key.values())if(k.section==section)setting(k);
+            if(section==7){
+                notice(R.string.disk_note);
+                line(button(R.string.wipe_assets,v->{
+                    if(ViewerActivity.command(11,""))((TextView)v).setText(R.string.wipe_wait);
+                }));
+            }
             if(section==6 && online){
                 line(button(R.string.clear_chat,v->{
                     if(v.getTag()==null){v.setTag(true);((TextView)v).setText(R.string.clear_ask);return;}

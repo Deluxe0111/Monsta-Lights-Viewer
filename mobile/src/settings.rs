@@ -24,6 +24,17 @@ pub struct Settings {
     pub autoscroll:i32,
     pub objects:i32,
     pub people_range:i32,
+    pub fps:i32,
+    pub shoulder:i32,
+    pub run:i32,
+    pub bind_x:i32,
+    pub bind_y:i32,
+    pub bind_l1:i32,
+    pub bind_r1:i32,
+    pub speech:i32,
+    pub home:i32,
+    pub private_bar:i32,
+    pub disk:i32,
 }
 impl Default for Settings {
     fn default()->Self {
@@ -51,14 +62,25 @@ impl Default for Settings {
             autoscroll:1,
             objects:1,
             people_range:96,
+            fps:4,
+            shoulder:0,
+            run:0,
+            bind_x:1,
+            bind_y:2,
+            bind_l1:3,
+            bind_r1:4,
+            speech:1,
+            home:0,
+            private_bar:0,
+            disk:2,
         }
     }
 }
 impl Settings {
     pub fn parse(data:&str)->Option<Self> {
-        if data.len()>512 {return None;}
+        if data.len()>2048 {return None;}
         let mut out=Self::default();
-        let mut seen=0u32;
+        let mut seen=0u64;
         for pair in data.split(',') {
             let (key,value)=pair.split_once('=')?;
             let n=value.parse::<i32>().ok()?;
@@ -86,22 +108,49 @@ impl Settings {
                 "autoscroll" if (0..=1).contains(&n)=>{out.autoscroll=n;1<<20}
                 "objects" if (0..=1).contains(&n)=>{out.objects=n;1<<21}
                 "people_range" if (8..=96).contains(&n)=>{out.people_range=n;1<<22}
+                "fps" if (0..=6).contains(&n)=>{out.fps=n;1<<23}
+                "shoulder" if (-100..=100).contains(&n)=>{out.shoulder=n;1<<24}
+                "run" if (0..=1).contains(&n)=>{out.run=n;1<<25}
+                "bind_x" if (0..=7).contains(&n)=>{out.bind_x=n;1<<26}
+                "bind_y" if (0..=7).contains(&n)=>{out.bind_y=n;1<<27}
+                "bind_l1" if (0..=7).contains(&n)=>{out.bind_l1=n;1<<28}
+                "bind_r1" if (0..=7).contains(&n)=>{out.bind_r1=n;1<<29}
+                "speech" if (0..=2).contains(&n)=>{out.speech=n;1<<30}
+                "home" if (0..=1).contains(&n)=>{out.home=n;1<<31}
+                "private_bar" if (0..=1).contains(&n)=>{out.private_bar=n;1<<32}
+                "disk" if (0..=8).contains(&n)=>{out.disk=n;1<<33}
                 _=>return None
             };
             if seen&bit!=0 {return None;}
             seen|=bit;
         }
-        (seen==(1<<23)-1).then_some(out)
+        (seen==(1<<34)-1).then_some(out)
+    }
+    pub fn next_frame(self,prev:std::time::Instant,now:std::time::Instant)->Option<std::time::Instant>{
+        let rate=[0,15,30,45,60,90,120][self.fps as usize];
+        if rate==0 { return None; }
+        let due=prev+std::time::Duration::from_nanos(1_000_000_000/rate);
+        (due>now).then_some(due)
     }
     pub fn boom_m(self)->f32 {self.boom as f32/100.}
     pub fn people_m(self)->f32 {self.draw.min(self.people_range) as f32}
 }
 #[test]
 fn preferences_require_one_complete_valid_snapshot() {
-    let defaults="draw=96,near=24,maps=255,pbr=1,fetch=14,avatars=24,avatar_range=96,basic=0,fov=65,boom=335,elevation=38,pad_speed=100,deadzone=16,invert_pad=0,touch_speed=100,invert_touch=0,swap_touch=0,stats=1,awake=0,font=15,autoscroll=1,objects=1,people_range=96";
+    let defaults="draw=96,near=24,maps=255,pbr=1,fetch=14,avatars=24,avatar_range=96,basic=0,fov=65,boom=335,elevation=38,pad_speed=100,deadzone=16,invert_pad=0,touch_speed=100,invert_touch=0,swap_touch=0,stats=1,awake=0,font=15,autoscroll=1,objects=1,people_range=96,fps=4,shoulder=0,run=0,bind_x=1,bind_y=2,bind_l1=3,bind_r1=4,speech=1,home=0,private_bar=0,disk=2";
     assert_eq!(Settings::parse(defaults),Some(Settings::default()));
     assert!(Settings::parse(&defaults.replace("draw=96","draw=999")).is_none());
     assert!(Settings::parse("near=8").is_none());
     assert!(Settings::parse(&defaults.replace("basic=0","pbr=0")).is_none());
     assert_eq!(Settings::parse(&defaults.replace("draw=96","draw=40")).unwrap().people_m(),40.);
+}
+
+#[test]
+fn pacing_allows_idle_and_unlimited_frames(){
+    let t=std::time::Instant::now();
+    let mut s=Settings::default();
+    assert!(s.next_frame(t,t).is_some());
+    assert!(s.next_frame(t,t+std::time::Duration::from_millis(17)).is_none());
+    s.fps=0;
+    assert!(s.next_frame(t,t).is_none());
 }
