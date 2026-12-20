@@ -1,10 +1,10 @@
-# Monsta Lights Android preview 0.4.0
+# Monsta Lights Android preview 0.5.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. There is no RLVa enforcement,
-HUD, chat, terrain, inventory or outfit management in this build.
+HUD, chat, terrain, inventory browser or outfit editor in this build.
 
 ## Install and check input
 
@@ -22,6 +22,12 @@ HUD, chat, terrain, inventory or outfit management in this build.
 1. Log out of other viewers for the same account. Tap **Log in** and use
    the account name, password and a fresh authenticator code if enabled.
    Enter them only in the app. There is no remember-password option.
+   **Refresh appearance and wear missing Current Outfit attachments** is
+   off by default. Enabling it requests a server appearance refresh and
+   can wear objects visible to others, including scripted items. Use it
+   only if you trust the contents of the Current Outfit folder. The client
+   waits at least 12 seconds for worn objects and uses add mode once.
+   It does not change folder links or request removals.
 2. The viewer waits for the simulator to confirm arrival before showing
    **Online**. Required agreements and unexpected login server changes stop
    the attempt. Review any account notices in a desktop viewer.
@@ -39,8 +45,12 @@ HUD, chat, terrain, inventory or outfit management in this build.
 5. Expect a 256-pixel maximum colour map, simple lighting, cutout transparency
    and a static pose. No normal or metallic maps are fetched. Rigged
    attachments use the shared skeleton without avatar-specific shape
-   adjustments. Clothes may clip or be absent. The preview does not repair
-   missing outfit parts as seen by other clients.
+   adjustments. Clothes may clip or be absent. Compare the outfit with a
+   second account after 30 seconds. Check both views for head, torso,
+   legs and footwear. Compare the same room from 10, 40 and 80 metres,
+   then turn around. The 96 metre request is a ceiling for object centres
+   before accounting for object size. Simulator interest, geometry limits
+   and texture availability can reduce actual coverage.
 6. Check that movement stops when the stick is released. Tap **Log out** and
    verify the plaza returns. Moving the app to the background requests logout.
    If reconnecting too quickly, wait for the previous session to close.

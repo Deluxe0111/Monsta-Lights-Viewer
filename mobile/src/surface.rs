@@ -87,7 +87,7 @@ fn decode(data:&[u8],preview:bool) -> Option<Pixels> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key { Material(Uuid), Texture(Uuid) }
-struct Job { key:Key, prefix:Vec<u8> }
+struct Job { key:Key, prefix:Vec<u8>, bake:bool }
 enum ResultData { Image(Option<Pixels>,Vec<u8>), Material(Option<PbrMaterial>) }
 
 #[derive(Default)]
@@ -99,6 +99,9 @@ pub struct Used {
 
 pub struct Images {
     pub base:Option<String>,
+    pub service:String,
+    bakes:HashMap<Uuid,(Uuid,&'static str)>,
+    fallback:HashSet<Uuid>,
     serial:u64,
     clock:u64,
     materials:HashMap<Uuid,PbrMaterial>,
@@ -112,7 +115,7 @@ pub struct Images {
 impl Default for Images {
     fn default()->Self {
         let (tx,rx)=mpsc::channel();
-        Self {base:None,serial:1<<63,clock:0,materials:HashMap::new(),slots:HashMap::new(),
+        Self {base:None,service:String::new(),bakes:HashMap::new(),fallback:HashSet::new(),serial:1<<63,clock:0,materials:HashMap::new(),slots:HashMap::new(),
               jobs:HashMap::new(),retry:HashMap::new(),tx,rx}
     }
 }
@@ -121,8 +124,37 @@ impl Images {
     pub fn clear(&mut self,net:&NetClient) {
         for key in self.jobs.keys() { net.fetcher.cancel(*key); }
         let serial=self.serial;
+        let service=std::mem::take(&mut self.service);
         *self=Self::default();
+        self.service=service;
         self.serial=serial;
+    }
+
+    pub fn register(&mut self,avatar:Uuid,te:&TextureEntry) {
+        if self.service.is_empty() || avatar.is_nil() { return; }
+        for (slot,name,_) in BAKES {
+            let Some(face)=te.faces.get(slot) else { continue };
+            let id=face.texture;
+            if id.is_nil() || [BLANK_TEXTURE,DEFAULT_TEXTURE,IMG_DEFAULT_AVATAR,IMG_INVISIBLE].contains(&id) { continue; }
+            if self.bakes.len()<8192 && !self.bakes.contains_key(&id) {
+                self.bakes.insert(id,(avatar,name));
+                self.retry.remove(&Key::Texture(id));
+            }
+        }
+    }
+
+    fn bake_url(&self,key:Key)->Option<String> {
+        let Key::Texture(id)=key else { return None };
+        if self.fallback.contains(&id) { return None; }
+        let (avatar,name)=self.bakes.get(&id)?;
+        Some(format!("{}/texture/{avatar}/{name}/{id}",self.service.trim_end_matches('/')))
+    }
+
+    fn failed(&mut self,key:Key,bake:bool) {
+        if let Key::Texture(id)=key {
+            if bake { self.fallback.insert(id); return; }
+        }
+        self.retry.insert(key,Instant::now());
     }
 
     fn request(&mut self,net:&NetClient,key:Key,prefix:Vec<u8>) {
@@ -135,12 +167,15 @@ impl Images {
             Key::Material(id)=>("material_id",id,"*/*",512*1024,2.5),
             Key::Texture(id)=>("texture_id",id,"image/x-j2c",if start!=0 {MAX_IMAGE} else {PREVIEW},1.5),
         };
+        let source=self.bake_url(key);
+        let bake=source.is_some();
+        let url=source.unwrap_or_else(||format!("{base}{join}{kind}={id}"));
         self.serial+=1;
         net.fetcher.request(FetchRequest {
-            key:self.serial, url:format!("{base}{join}{kind}={id}"),
+            key:self.serial, url,
             range:Some(ByteRange {start,end:Some(len-1)}),lane:Lane::Bulk,accept,priority,
         });
-        self.jobs.insert(self.serial,Job{key,prefix});
+        self.jobs.insert(self.serial,Job{key,prefix,bake});
     }
 
     pub fn accept(&mut self,net:&NetClient,r:FetchResult) {
@@ -154,7 +189,7 @@ impl Images {
                 all.extend_from_slice(&data);
                 all
             },
-            _=>{ self.jobs.remove(&serial); self.retry.insert(key,Instant::now()); return; }
+            _=>{ let bake=job.bake; self.jobs.remove(&serial); self.failed(key,bake); return; }
         };
         let sender=self.tx.clone();
         net.runtime().spawn_blocking(move || {
@@ -178,8 +213,11 @@ impl Images {
                 }
                 (Key::Texture(id),ResultData::Image(image,prefix))=>{
                     if let Some(p)=image { self.insert(id,p); }
-                    else if prefix.is_empty() { self.retry.insert(job.key,Instant::now()); }
-                    if !prefix.is_empty() { self.request(net,job.key,prefix); }
+                    else if prefix.is_empty() { self.failed(job.key,job.bake); }
+                    if !prefix.is_empty() {
+                        let same_source=self.bake_url(job.key).is_some()==job.bake;
+                        self.request(net,job.key,if same_source {prefix} else {Vec::new()});
+                    }
                 }
                 _=>{ self.retry.insert(job.key,Instant::now()); }
             }
@@ -338,4 +376,19 @@ mod tests {
         assert!(!store.slots.contains_key(&Uuid::from_u128(1)));
         assert!(store.slots.values().all(|(i,_,_)|*i>0 && *i<LAYERS as u32));
     }
+}
+
+
+#[test]
+fn appearance_texture_uses_named_slot_and_falls_back_without_affecting_materials() {
+    let mut images=Images::default();
+    images.service="https://example.invalid/bakes/".into();
+    let id=Uuid::from_u128(5);
+    let avatar=Uuid::from_u128(9);
+    images.bakes.insert(id,(avatar,"lower"));
+    assert_eq!(images.bake_url(Key::Texture(id)),Some(format!("https://example.invalid/bakes/texture/{avatar}/lower/{id}")));
+    assert_eq!(images.bake_url(Key::Material(id)),None);
+    images.failed(Key::Texture(id),true);
+    assert_eq!(images.bake_url(Key::Texture(id)),None);
+    assert!(!images.retry.contains_key(&Key::Texture(id)));
 }

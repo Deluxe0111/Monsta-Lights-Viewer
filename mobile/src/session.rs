@@ -180,6 +180,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     else if previous_session { 8 } else { failure_code(&error) };
             }
             NetEvent::LoggedIn(login) => {
+                world.images.service=login.agent_appearance_service.clone();
                 if restore {
                     outfit=aurora_net::inventory::parse_skeleton(&login.raw["inventory-skeleton"])
                         .into_iter().find(|f|f.type_default==46 && !f.id.is_nil())

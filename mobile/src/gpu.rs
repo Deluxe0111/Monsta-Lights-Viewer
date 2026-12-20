@@ -251,7 +251,7 @@ fn textured_triangle_readback() {
         label:None,contents:bytemuck::cast_slice(&vertices),usage:w::BufferUsages::VERTEX,
     });
     let instances=instance_buffer(&device,2);
-    let live:crate::world::Instance=[[0.,0.,0.,2.],[0.,0.,0.,1.],[1.,1.,1.,3.],[1.,1.,1.,0.25],
+    let live:crate::world::Instance=[[1.5,0.,0.,2.],[0.,0.,0.,1.],[1.,1.,1.,3.],[1.,1.,1.,0.25],
         [1.,0.,0.,0.],[0.,1.,0.,0.]];
     queue.write_buffer(&instances,0,bytemuck::cast_slice(&[crate::world::Instance::default(),live]));
     let size=w::Extent3d{width:4,height:4,depth_or_array_layers:1};
@@ -294,6 +294,8 @@ fn textured_triangle_readback() {
     let _=device.poll(w::Maintain::Wait);
     rx.recv().unwrap().unwrap();
     let pixels=output.slice(..).get_mapped_range();
+    // The translated triangle starts at clip x=0.5, between columns two and three.
+    assert_eq!(&pixels[8..12],&[0,0,0,255]);
     assert_eq!(&pixels[..4],&pixels[12..16]);
     for (actual,want) in pixels[..4].iter().zip(expected) { assert!(actual.abs_diff(want)<=2,"pixel {:?}",&pixels[..4]); }
 }

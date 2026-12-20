@@ -202,6 +202,9 @@ impl World {
         let mut others=(220_000,1_200_000);
         let mut room=(320_000,1_700_000);
         let mut visible=Vec::new();
+        if let Some(id)=local {
+            if let Some(te)=bakes(id) { self.images.register(self.nodes[&id].id,te); }
+        }
         let own = Surface {node:None,bakes:local.and_then(bakes),overrides:None,body:true,own:true,geometry:(Uuid::nil(),0)};
         out.draw(net,&mut self.images,&model::BODY,own_pose,Vec3::ONE,&own,&mut mine);
         let mut generated = 0;
@@ -212,6 +215,7 @@ impl World {
                 if priority!=0 {
                     out.avatars+=1;
                     if out.avatars<=12 {
+                        if let Some(te)=bakes(id) { self.images.register(n.id,te); }
                         let other=Surface {node:None,bakes:bakes(id),overrides:None,body:true,own:false,geometry:(Uuid::nil(),0)};
                         out.draw(net,&mut self.images,&model::BODY,pose,Vec3::ONE,&other,&mut others);
                         visible.push(id);
@@ -230,7 +234,7 @@ impl World {
                 if !sculpt.is_mesh() { continue; }
                 look.geometry=(sculpt.texture,0);
                 out.total+=1;
-                let far=owner.is_none() && pose.p.length_squared()>(n.size.max_element()*3.).max(8.).powi(2);;
+                let far=owner.is_none() && pose.p.length_squared()>(n.size.max_element()*3.).max(8.).powi(2);
                 let Some(m) = self.stream.get(net,sculpt.texture,far) else { continue };
                 out.cached+=1;
                 let drawn=if m.rigged && owner.is_some() {
