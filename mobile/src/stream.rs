@@ -138,3 +138,28 @@ fn partial_and_whole_responses_use_the_same_section() {
     assert!(url("https://example.invalid/cap",Uuid::nil()).contains("/cap/?mesh_id="));
     assert!(url("https://example.invalid/cap?a=b",Uuid::nil()).contains("&mesh_id="));
 }
+
+#[test]
+fn offline_medium_lod_decodes_into_indexed_triangles() {
+    // Binary LLSD header and zlib block containing a single unit right triangle.
+    let data: &[u8] = &[
+        123,0,0,0,2,107,0,0,0,7,118,101,114,115,105,111,110,105,0,0,
+        0,1,107,0,0,0,10,109,101,100,105,117,109,95,108,111,100,123,0,0,
+        0,2,107,0,0,0,6,111,102,102,115,101,116,105,0,0,0,0,107,0,
+        0,0,4,115,105,122,101,105,0,0,0,107,125,125,120,156,139,102,96,96,
+        96,172,6,18,204,217,64,130,47,32,191,56,179,36,51,63,207,37,63,55,
+        49,51,15,36,206,4,18,103,246,205,204,139,6,209,69,251,31,48,128,1,
+        38,35,22,162,48,177,2,162,208,30,38,143,193,136,173,5,169,228,128,89,
+        149,4,228,8,65,100,254,255,71,208,32,53,60,33,69,153,137,121,233,57,
+        169,62,153,197,37,32,117,108,64,199,50,48,49,212,198,2,0,161,120,38,
+        67
+    ];
+    let net = NetClient::new_mobile().unwrap();
+    let id = Uuid::from_u128(1);
+    let mut stream = Stream::default();
+    assert!(stream.receive(&net,id,Stage::Header,data,0));
+    let face = &stream.get(&net,id).unwrap().faces[0];
+    assert_eq!(face.indices.len(),3);
+    assert_eq!(face.points.len(),3);
+    assert_eq!(face.points[1],[0.5,-0.5,-0.5]);
+}

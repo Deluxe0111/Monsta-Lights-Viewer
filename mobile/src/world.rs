@@ -181,6 +181,23 @@ mod tests {
         assert!(agent_position(&nodes,2).is_none());
     }
     #[test]
+    fn live_batch_separates_local_and_remote_avatars() {
+        let mut w = World::default();
+        let mut remote = node(0,Vec3::Y*3.);
+        remote.avatar = true;
+        w.nodes.insert(2,remote);
+        let mut pillar = node(0,Vec3::Y*5.);
+        pillar.volume = aurora_prim::RawShape { path_curve: 0x10,profile_curve: 0,
+            path_scale_x:100,path_scale_y:100,..Default::default() }.to_params();
+        w.nodes.insert(3,pillar);
+        let net = NetClient::new_mobile().unwrap();
+        let result = w.build(&net,Vec3::ZERO,None,0.);
+        assert_eq!(result.avatars,1);
+        assert!(result.self_end>0 && result.indices.len() > result.self_end as usize*2);
+        assert!(result.indices.iter().all(|i| (*i as usize)<result.points.len()));
+        assert!(result.points.iter().all(|p| p.position.iter().all(|x| x.is_finite())));
+    }
+    #[test]
     fn hud_and_missing_parents_stay_out_of_world() {
         let mut nodes=HashMap::new();
         let mut hud=node(2,Vec3::ZERO);

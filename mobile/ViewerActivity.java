@@ -36,7 +36,17 @@ public final class ViewerActivity extends NativeActivity implements InputManager
                 int sep = current.indexOf(':');
                 phase = Integer.parseInt(current.substring(0,sep));
                 String[] states = getResources().getStringArray(R.array.states);
-                label.setText(states[phase] + (phase == 3 ? "  " + current.substring(sep+1) : ""));
+                String detail = "";
+                if (phase == 3) {
+                    String live = current.substring(sep+1);
+                    int end = live.lastIndexOf('\n');
+                    if (end >= 0) {
+                        String[] counts = live.substring(end+1).split("  ·  ");
+                        detail = "  " + live.substring(0,end);
+                        if (counts.length == 2) detail += "\n" + getString(R.string.stats,counts[0],counts[1]);
+                    }
+                }
+                label.setText(states[phase] + detail);
                 action.setText(phase == 3 ? R.string.logout : busy() ? android.R.string.cancel : R.string.login);
                 action.setEnabled(phase != 4);
                 view.setVisibility(phase == 3 ? View.VISIBLE : View.GONE);

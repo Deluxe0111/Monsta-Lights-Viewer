@@ -27,11 +27,59 @@ impl Model {
 static SKELETON: LazyLock<Option<Skeleton>> = LazyLock::new(||
     Skeleton::parse(character!("avatar_skeleton.xml")).ok());
 
+// Lower the arms from the reference T-pose with the same shoulder transform
+// for base vertices, clothing bones and rigid attachment anchors.
+fn rest_pose(sk:&Skeleton, index:usize) -> Mat4 {
+    let mut cursor = Some(index);
+    while let Some(j) = cursor {
+        let bone = &sk.joints[j];
+        let angle = match bone.name.as_str() {
+            "mShoulderLeft" => -1.23,
+            "mShoulderRight" => 1.23,
+            _ => { cursor = bone.parent; continue; }
+        };
+        let pivot = bone.world_position();
+        return Mat4::from_translation(pivot)*Mat4::from_rotation_x(angle)*Mat4::from_translation(-pivot);
+    }
+    Mat4::IDENTITY
+}
+
+// LLM weights index adjacent entries in the depth-first render list.
+// See aurora-viewer/src/scene/avatar.rs render_list and llm_skin.
+fn pose_body(m:&mut aurora_assets::LlmMesh) {
+    let Some(sk) = SKELETON.as_ref() else { return };
+    let Some(root) = sk.find("mPelvis") else { return };
+    let pelvis = sk.joints[root].world_position();
+    let mut slots = Vec::new();
+    for (i,j) in sk.joints.iter().enumerate() {
+        if j.is_collision_volume || !m.joint_names.contains(&j.name) { continue; }
+        let mut ancestor = j.parent;
+        while let Some(a) = ancestor {
+            if sk.joints[a].support=="base" { break; }
+            ancestor = sk.joints[a].parent;
+        }
+        if slots.last()!=Some(&ancestor) { slots.push(ancestor); }
+        slots.push(Some(i));
+    }
+    let palette: Vec<_> = slots.into_iter().map(|j| j.map_or(Mat4::IDENTITY, |i| rest_pose(sk,i))).collect();
+    for (i,p) in m.positions.iter_mut().enumerate() {
+        let w = m.weights.get(i).copied().unwrap_or(0.).max(0.);
+        let a = palette.get(w as usize).copied().unwrap_or(Mat4::IDENTITY);
+        let b = palette.get((w as usize).saturating_add(1)).copied().unwrap_or(a);
+        let point = Vec3::from_array(*p);
+        *p = (a.transform_point3(point).lerp(b.transform_point3(point),w.fract()) - pelvis).to_array();
+        if let Some(n) = m.normals.get_mut(i) {
+            let normal = Vec3::from_array(*n);
+            *n = a.transform_vector3(normal).lerp(b.transform_vector3(normal),w.fract()).normalize_or_zero().to_array();
+        }
+    }
+}
+
 fn joint(name: &str) -> Option<Mat4> {
     let sk = SKELETON.as_ref()?;
     let pelvis = sk.joints.get(sk.find("mPelvis")?)?.world_position();
-    let j = sk.joints.get(sk.find(name)?)?;
-    Some(Mat4::from_translation(-pelvis) * j.world)
+    let i = sk.find(name)?;
+    Some(Mat4::from_translation(-pelvis) * rest_pose(sk,i) * sk.joints[i].world)
 }
 
 // Same attachment definitions as scene/avatar.rs. HUD points never enter the world.
@@ -61,7 +109,8 @@ pub static BODY: LazyLock<Model> = LazyLock::new(|| {
     let mut faces = Vec::new();
     for bytes in [character!("avatar_head.llm").as_slice(), character!("avatar_upper_body.llm").as_slice(),
                   character!("avatar_lower_body.llm").as_slice()] {
-        if let Ok(m) = aurora_assets::parse_llm(bytes) {
+        if let Ok(mut m) = aurora_assets::parse_llm(bytes) {
+            pose_body(&mut m);
             faces.push(Face { points: m.positions, normals: m.normals,
                 indices: m.faces.into_iter().flatten().collect() });
         }
@@ -115,6 +164,9 @@ fn packaged_character_has_three_parts_and_world_anchors() {
         assert!(!face.indices.is_empty());
         assert!(face.indices.iter().all(|i| (*i as usize) < face.points.len()));
     }
+    let (min,max) = BODY.faces.iter().flat_map(|f| f.points.iter()).fold((0f32,0f32),
+        |(lo,hi),p| (lo.min(p[2]),hi.max(p[2])));
+    assert!(min < -0.85 && max > 0.6 && max < 1.0, "body height {min}..{max}");
     assert!(anchor(1).is_some() && anchor(2).is_some() && anchor(31).is_none());
     assert!(joint("mPelvis").unwrap().transform_point3(Vec3::ZERO).length() < 0.001);
 }

@@ -1,4 +1,5 @@
 <resources>
+    <string name="stats">Meshes %1$s · Others %2$s</string>
     <string name="first">1P</string>
     <string name="third">3P</string>
     <string name="login">Log in</string>

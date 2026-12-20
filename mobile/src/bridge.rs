@@ -52,7 +52,7 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_logout(_:JNI
 pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_status(env:JNIEnv,_:JClass) -> jstring {
     let s = session::state();
     let code = if s.phase == 3 {
-        format!("3:{}  ·  {} / {}  ·  {}", s.region, s.loaded, s.total, s.avatars)
+        format!("3:{}\n{} / {}  ·  {}", s.region, s.loaded, s.total, s.avatars)
     } else { format!("{}:", s.phase) };
     drop(s);
     env.new_string(code).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
