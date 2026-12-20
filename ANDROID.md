@@ -1,4 +1,4 @@
-# Monsta Lights Android preview 0.2
+# Monsta Lights Android preview 0.2.1
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
@@ -33,7 +33,9 @@ HUD, chat, terrain, mesh decoding, inventory or outfit management in this build.
    verify the plaza returns. Moving the app to the background requests logout.
    If reconnecting too quickly, wait for the previous session to close.
 
-For a failure, report the displayed status, device model, Android version and
+If a login fails, report just the short L code where shown. L12–L13 are local startup errors, L14 is a region socket error after authentication, L15–L19 identify transport problems, and L20–L28 describe login service responses and redirects. L09 is an unclassified failure.
+
+For other failures, report the displayed status, device model, Android version and
 action taken. Never include credentials, codes or private session data.
 
 ## Build locally
