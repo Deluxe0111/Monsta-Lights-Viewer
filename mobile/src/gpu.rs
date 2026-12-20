@@ -37,54 +37,7 @@ impl Gpu {
             required_limits: w::Limits::downlevel_defaults().using_resolution(adapter.limits()),
             ..Default::default()
         }, None).await?;
-        let shader = device.create_shader_module(w::include_wgsl!("plaza.wgsl"));
-        let pipeline = device.create_render_pipeline(&w::RenderPipelineDescriptor {
-            label: Some("Mobile base colour"), layout: None,
-            vertex: w::VertexState {
-                module: &shader, entry_point: Some("vs"), compilation_options: Default::default(),
-                buffers: &[w::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: w::VertexStepMode::Vertex,
-                    attributes: &w::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4],
-                }],
-            },
-            fragment: Some(w::FragmentState {
-                module: &shader, entry_point: Some("fs"), compilation_options: Default::default(),
-                targets: &[Some(config.format.into())],
-            }),
-            primitive: Default::default(),
-            depth_stencil: Some(w::DepthStencilState {
-                format: w::TextureFormat::Depth16Unorm,
-                depth_write_enabled: true, depth_compare: w::CompareFunction::Greater,
-                stencil: Default::default(), bias: Default::default(),
-            }),
-            multisample: Default::default(), multiview: None, cache: None,
-        });
-        let camera = device.create_buffer(&w::BufferDescriptor {
-            label: Some("Camera"), size: 64, mapped_at_creation: false,
-            usage: w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
-        });
-        let textures = device.create_texture(&w::TextureDescriptor {
-            label: Some("Colour layers"),
-            size: w::Extent3d {width:SIDE,height:SIDE,depth_or_array_layers:LAYERS as u32},
-            mip_level_count:LEVELS, sample_count:1, dimension:w::TextureDimension::D2,
-            format:w::TextureFormat::Rgba8UnormSrgb,
-            usage:w::TextureUsages::COPY_DST | w::TextureUsages::TEXTURE_BINDING, view_formats:&[],
-        });
-        let view = textures.create_view(&w::TextureViewDescriptor {
-            dimension:Some(w::TextureViewDimension::D2Array),..Default::default()
-        });
-        let sampler = device.create_sampler(&w::SamplerDescriptor {
-            address_mode_u:w::AddressMode::Repeat, address_mode_v:w::AddressMode::Repeat,
-            mag_filter:w::FilterMode::Linear,min_filter:w::FilterMode::Linear,mipmap_filter:w::FilterMode::Linear,
-            ..Default::default()
-        });
-        let group = device.create_bind_group(&w::BindGroupDescriptor {
-            label: None, layout: &pipeline.get_bind_group_layout(0),
-            entries: &[w::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() },
-                w::BindGroupEntry { binding:1,resource:w::BindingResource::TextureView(&view) },
-                w::BindGroupEntry { binding:2,resource:w::BindingResource::Sampler(&sampler) }],
-        });
+        let (pipeline,camera,textures,group) = colour_pass(&device,config.format);
         let mesh = plaza();
         let vertices = device.create_buffer_init(&w::util::BufferInitDescriptor {
             label: Some("Plaza"), contents: bytemuck::cast_slice(&mesh), usage: w::BufferUsages::VERTEX | w::BufferUsages::COPY_DST,
@@ -197,4 +150,121 @@ fn mobile_shader_validates() {
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::empty())
         .validate(&module).unwrap();
     assert_eq!(std::mem::size_of::<Vertex>(),40);
+}
+
+fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,w::Buffer,w::Texture,w::BindGroup) {
+        let shader = device.create_shader_module(w::include_wgsl!("plaza.wgsl"));
+        let pipeline = device.create_render_pipeline(&w::RenderPipelineDescriptor {
+            label: Some("Mobile base colour"), layout: None,
+            vertex: w::VertexState {
+                module: &shader, entry_point: Some("vs"), compilation_options: Default::default(),
+                buffers: &[w::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Vertex>() as u64,
+                    step_mode: w::VertexStepMode::Vertex,
+                    attributes: &w::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4],
+                }],
+            },
+            fragment: Some(w::FragmentState {
+                module: &shader, entry_point: Some("fs"), compilation_options: Default::default(),
+                targets: &[Some(format.into())],
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(w::DepthStencilState {
+                format: w::TextureFormat::Depth16Unorm,
+                depth_write_enabled: true, depth_compare: w::CompareFunction::Greater,
+                stencil: Default::default(), bias: Default::default(),
+            }),
+            multisample: Default::default(), multiview: None, cache: None,
+        });
+        let camera = device.create_buffer(&w::BufferDescriptor {
+            label: Some("Camera"), size: 64, mapped_at_creation: false,
+            usage: w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
+        });
+        let textures = device.create_texture(&w::TextureDescriptor {
+            label: Some("Colour layers"),
+            size: w::Extent3d {width:SIDE,height:SIDE,depth_or_array_layers:LAYERS as u32},
+            mip_level_count:LEVELS, sample_count:1, dimension:w::TextureDimension::D2,
+            format:w::TextureFormat::Rgba8UnormSrgb,
+            usage:w::TextureUsages::COPY_DST | w::TextureUsages::TEXTURE_BINDING, view_formats:&[],
+        });
+        let view = textures.create_view(&w::TextureViewDescriptor {
+            dimension:Some(w::TextureViewDimension::D2Array),..Default::default()
+        });
+        let sampler = device.create_sampler(&w::SamplerDescriptor {
+            address_mode_u:w::AddressMode::Repeat, address_mode_v:w::AddressMode::Repeat,
+            mag_filter:w::FilterMode::Linear,min_filter:w::FilterMode::Linear,mipmap_filter:w::FilterMode::Linear,
+            ..Default::default()
+        });
+        let group = device.create_bind_group(&w::BindGroupDescriptor {
+            label: None, layout: &pipeline.get_bind_group_layout(0),
+            entries: &[w::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() },
+                w::BindGroupEntry { binding:1,resource:w::BindingResource::TextureView(&view) },
+                w::BindGroupEntry { binding:2,resource:w::BindingResource::Sampler(&sampler) }],
+        });
+        (pipeline,camera,textures,group)
+}
+
+// Exercise the same vertex format, texture array, bind group and shader as
+// Android. CI uses Mesa's Vulkan driver and reads a pixel back from the pass.
+#[cfg(target_os="linux")]
+#[test]
+fn textured_triangle_readback() {
+    let instance=w::Instance::new(&w::InstanceDescriptor {backends:w::Backends::VULKAN,..Default::default()});
+    let adapter=pollster::block_on(instance.request_adapter(&w::RequestAdapterOptions::default()))
+        .expect("Vulkan adapter (install mesa-vulkan-drivers for headless tests)");
+    let (device,queue)=pollster::block_on(adapter.request_device(&w::DeviceDescriptor {
+        required_limits:w::Limits::downlevel_defaults().using_resolution(adapter.limits()),..Default::default()
+    },None)).unwrap();
+    let format=w::TextureFormat::Rgba8UnormSrgb;
+    let (pipeline,camera,textures,group)=colour_pass(&device,format);
+    queue.write_buffer(&camera,0,bytemuck::cast_slice(&glam::Mat4::IDENTITY.to_cols_array()));
+    let expected=[22u8,177,95,255];
+    queue.write_texture(w::TexelCopyTextureInfo {
+        texture:&textures,mip_level:0,origin:w::Origin3d{x:0,y:0,z:3},aspect:w::TextureAspect::All,
+    }, &expected.repeat((SIDE*SIDE) as usize),
+    w::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(SIDE*4),rows_per_image:Some(SIDE)},
+    w::Extent3d{width:SIDE,height:SIDE,depth_or_array_layers:1});
+    let vertices=[[-1.,-1.,0.6],[3.,-1.,0.6],[-1.,3.,0.6]].map(|position| Vertex {
+        position,colour:[1.;3],surface:[0.5,0.5,3.,0.25],
+    });
+    let buffer=device.create_buffer_init(&w::util::BufferInitDescriptor {
+        label:None,contents:bytemuck::cast_slice(&vertices),usage:w::BufferUsages::VERTEX,
+    });
+    let size=w::Extent3d{width:4,height:4,depth_or_array_layers:1};
+    let image=|format,usage| device.create_texture(&w::TextureDescriptor {
+        label:None,size,mip_level_count:1,sample_count:1,dimension:w::TextureDimension::D2,
+        format,usage,view_formats:&[],
+    });
+    let target=image(format,w::TextureUsages::RENDER_ATTACHMENT|w::TextureUsages::COPY_SRC);
+    let colour=target.create_view(&Default::default());
+    let depth=image(w::TextureFormat::Depth16Unorm,w::TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default());
+    let output=device.create_buffer(&w::BufferDescriptor {
+        label:None,size:1024,usage:w::BufferUsages::COPY_DST|w::BufferUsages::MAP_READ,mapped_at_creation:false,
+    });
+    let mut encoder=device.create_command_encoder(&Default::default());
+    {
+        let mut pass=encoder.begin_render_pass(&w::RenderPassDescriptor {
+            label:None,timestamp_writes:None,occlusion_query_set:None,
+            color_attachments:&[Some(w::RenderPassColorAttachment {
+                view:&colour,resolve_target:None,ops:w::Operations{load:w::LoadOp::Clear(w::Color::BLACK),store:w::StoreOp::Store},
+            })],
+            depth_stencil_attachment:Some(w::RenderPassDepthStencilAttachment{
+                view:&depth,stencil_ops:None,depth_ops:Some(w::Operations{load:w::LoadOp::Clear(0.),store:w::StoreOp::Discard}),
+            }),
+        });
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0,&group,&[]);
+        pass.set_vertex_buffer(0,buffer.slice(..));
+        pass.draw(0..3,0..1);
+    }
+    encoder.copy_texture_to_buffer(target.as_image_copy(),w::TexelCopyBufferInfo {
+        buffer:&output,layout:w::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(256),rows_per_image:Some(4)},
+    },size);
+    queue.submit([encoder.finish()]);
+    let (tx,rx)=std::sync::mpsc::channel();
+    output.slice(..).map_async(w::MapMode::Read,move |r| {let _=tx.send(r);});
+    let _=device.poll(w::Maintain::Wait);
+    rx.recv().unwrap().unwrap();
+    let pixels=output.slice(..).get_mapped_range();
+    for (actual,want) in pixels[..4].iter().zip(expected) { assert!(actual.abs_diff(want)<=2,"pixel {:?}",&pixels[..4]); }
 }

@@ -87,8 +87,8 @@ fn decode(data:&[u8],preview:bool) -> Option<Pixels> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key { Material(Uuid), Texture(Uuid) }
-struct Job { key:Key, full:bool }
-enum ResultData { Image(Option<Pixels>,bool), Material(Option<PbrMaterial>) }
+struct Job { key:Key, prefix:Vec<u8> }
+enum ResultData { Image(Option<Pixels>,Vec<u8>), Material(Option<PbrMaterial>) }
 
 #[derive(Default)]
 pub struct Used {
@@ -125,35 +125,42 @@ impl Images {
         self.serial=serial;
     }
 
-    fn request(&mut self,net:&NetClient,key:Key,full:bool) {
+    fn request(&mut self,net:&NetClient,key:Key,prefix:Vec<u8>) {
         let Some(base)=&self.base else { return };
         if self.jobs.len()>=MAX_JOBS || self.jobs.values().any(|j| j.key==key)
             || self.retry.get(&key).is_some_and(|t| t.elapsed()<Duration::from_secs(60)) { return; }
+        let start=prefix.len() as u64;
         let join=if base.contains('?') {"&"} else if base.ends_with('/') {"?"} else {"/?"};
         let (kind,id,accept,len,priority)=match key {
             Key::Material(id)=>("material_id",id,"*/*",512*1024,2.5),
-            Key::Texture(id)=>("texture_id",id,"image/x-j2c",if full {MAX_IMAGE} else {PREVIEW},1.5),
+            Key::Texture(id)=>("texture_id",id,"image/x-j2c",if start!=0 {MAX_IMAGE} else {PREVIEW},1.5),
         };
         self.serial+=1;
         net.fetcher.request(FetchRequest {
             key:self.serial, url:format!("{base}{join}{kind}={id}"),
-            range:Some(ByteRange {start:0,end:Some(len-1)}),lane:Lane::Bulk,accept,priority,
+            range:Some(ByteRange {start,end:Some(len-1)}),lane:Lane::Bulk,accept,priority,
         });
-        self.jobs.insert(self.serial,Job{key,full});
+        self.jobs.insert(self.serial,Job{key,prefix});
     }
 
     pub fn accept(&mut self,net:&NetClient,r:FetchResult) {
-        let Some(job)=self.jobs.get(&r.key) else { return };
-        let (key,serial,partial)=(job.key,r.key,!job.full && !r.complete && r.status==206);
+        let Some(job)=self.jobs.get_mut(&r.key) else { return };
+        let (key,serial,partial)=(job.key,r.key,job.prefix.is_empty() && !r.complete && r.status==206);
+        let prefix=std::mem::take(&mut job.prefix);
         let bytes=match r.data {
             Ok(data) if matches!(r.status,200|206) && r.offset==0 && data.len()<=MAX_IMAGE as usize => data,
+            Ok(data) if r.status==206 && r.offset==prefix.len() as u64 && prefix.len()+data.len()<=MAX_IMAGE as usize => {
+                let mut all=prefix;
+                all.extend_from_slice(&data);
+                all
+            },
             _=>{ self.jobs.remove(&serial); self.retry.insert(key,Instant::now()); return; }
         };
         let sender=self.tx.clone();
         net.runtime().spawn_blocking(move || {
             let result=match key {
                 Key::Material(_)=>ResultData::Material(aurora_assets::parse_material_asset(&bytes).ok()),
-                Key::Texture(_)=>ResultData::Image(decode(&bytes,partial),partial),
+                Key::Texture(_)=>ResultData::Image(decode(&bytes,partial),if partial {bytes} else {Vec::new()}),
             };
             let _=sender.send((serial,result));
         });
@@ -169,10 +176,10 @@ impl Images {
                     if self.materials.len()>=4096 { self.materials.clear(); }
                     self.materials.insert(id,m);
                 }
-                (Key::Texture(id),ResultData::Image(image,partial))=>{
+                (Key::Texture(id),ResultData::Image(image,prefix))=>{
                     if let Some(p)=image { self.insert(id,p); }
-                    else if !partial { self.retry.insert(job.key,Instant::now()); }
-                    if partial { self.request(net,job.key,true); }
+                    else if prefix.is_empty() { self.retry.insert(job.key,Instant::now()); }
+                    if !prefix.is_empty() { self.request(net,job.key,prefix); }
                 }
                 _=>{ self.retry.insert(job.key,Instant::now()); }
             }
@@ -201,7 +208,7 @@ impl Images {
             *t=self.clock;
             used.layers.entry(*n).or_insert_with(||p.clone());
             *n
-        } else { self.request(net,Key::Texture(id),false); 0 }
+        } else { self.request(net,Key::Texture(id),Vec::new()); 0 }
     }
 
     pub fn surface(&mut self,net:&NetClient,used:&mut Used,tf:TextureFace,
@@ -214,7 +221,7 @@ impl Images {
                 paint=Paint::pbr(&m);
                 used.pbr+=1;
             } else {
-                self.request(net,Key::Material(id),false);
+                self.request(net,Key::Material(id),Vec::new());
                 if paint.hidden { paint=Paint::legacy(TextureFace::default()); }
             }
         }
@@ -234,6 +241,7 @@ pub struct Paint {
     pub layer:u32,
     pub cutoff:f32,
     id:Uuid,
+    rotation:(f32,f32),
     transform:TextureTransform,
     pbr:bool,
 }
@@ -242,7 +250,7 @@ impl Paint {
     pub fn legacy(tf:TextureFace)->Self {
         let [r,g,b,a]=tf.color;
         Self {colour:Vec3::new(r,g,b),hidden:a<0.08 || tf.texture==IMG_INVISIBLE,fullbright:tf.bump_shiny_fullbright&32!=0,
-            layer:0, cutoff:0.25,id:tf.texture,pbr:false,transform:TextureTransform {
+            layer:0, cutoff:0.25,id:tf.texture,pbr:false,rotation:tf.rotation.sin_cos(),transform:TextureTransform {
                 offset:[tf.offset_s,tf.offset_t],scale:[tf.scale_s,tf.scale_t],rotation:tf.rotation,
             }}
     }
@@ -251,14 +259,14 @@ impl Paint {
         let [r,g,b,a]=m.base_color_factor;
         let cutoff=match m.alpha_mode { AlphaMode::Opaque=>0., AlphaMode::Mask=>m.alpha_cutoff, AlphaMode::Blend=>0.18 };
         Self {colour:Vec3::new(r,g,b),hidden:a<cutoff,fullbright:false,layer:0,cutoff:(cutoff/a.max(0.001)).min(1.),
-            id:m.base_color_texture.unwrap_or_default(),pbr:true,transform:m.transforms[0]}
+            id:m.base_color_texture.unwrap_or_default(),pbr:true,rotation:m.transforms[0].rotation.sin_cos(),transform:m.transforms[0]}
     }
 
     // Mirrors ll_uv and pbr_uv in the desktop object shader.
     pub fn uv(&self,[u,v]:[f32;2])->[f32;4] {
         let [sx,sy]=self.transform.scale;
         let [dx,dy]=self.transform.offset;
-        let (s,c)=self.transform.rotation.sin_cos();
+        let (s,c)=self.rotation;
         let (u,v)=if self.pbr {
             let (x,y)=(u*sx,(1.-v)*sy);
             (x*c+y*s+dx,-x*s+y*c+dy)
