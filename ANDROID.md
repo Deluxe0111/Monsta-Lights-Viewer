@@ -1,10 +1,10 @@
-# Monsta Lights Android preview 0.2.1
+# Monsta Lights Android preview 0.3.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. There is no RLVa enforcement,
-HUD, chat, terrain, mesh decoding, inventory or outfit management in this build.
+HUD, chat, terrain, textures, inventory or outfit management in this build.
 
 ## Install and check input
 
@@ -25,11 +25,20 @@ HUD, chat, terrain, mesh decoding, inventory or outfit management in this build.
 2. The viewer waits for the simulator to confirm arrival before showing
    **Online**. Required agreements and unexpected login server changes stop
    the attempt. Review any account notices in a desktop viewer.
-3. The live preview shows nearby root objects as boxes, with other avatars
-   shown as teal markers. Walking affects the real avatar. A sparsely
-   populated location may have little visible geometry. Do not rely on the
-   boxes to judge collisions, walls or floor height.
-4. Check that movement stops when the stick is released. Tap **Log out** and
+3. The live view opens behind your avatar. Tap **1P** to move to first
+   person, then **3P** to switch back. Check that your own body disappears
+   in first person and reappears in third person. If a wall blocks the
+   camera, use first person to move clear.
+4. Watch the **Meshes** count for a minute. It shows cached mesh instances
+   among the nearby candidates, including repeated uses of one asset. Other
+   prim types are generated separately. **Others** counts nearby avatars.
+   Verify a linked object, a mesh object and a second avatar in a familiar
+   place. If geometry stays missing, note both counts and the camera mode.
+5. Expect solid colours, a neutral base body and a static pose. Rigged
+   attachments use the shared skeleton without avatar-specific shape
+   adjustments. Clothes may clip or be absent. The preview does not repair
+   missing outfit parts as seen by other clients.
+6. Check that movement stops when the stick is released. Tap **Log out** and
    verify the plaza returns. Moving the app to the background requests logout.
    If reconnecting too quickly, wait for the previous session to close.
 
