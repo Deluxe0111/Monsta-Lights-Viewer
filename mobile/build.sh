@@ -7,6 +7,10 @@ bin="${ANDROID_NDK_HOME:?}/toolchains/llvm/prebuilt/linux-x86_64/bin"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android28-clang"
 export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
 export AR_aarch64_linux_android="$bin/llvm-ar"
+export CXX_aarch64_linux_android="$bin/aarch64-linux-android28-clang++"
+export CARGO_BUILD_JOBS=3
+export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+export CMAKE_GENERATOR=Ninja
 cargo test --lib
 cargo build --locked --lib --target aarch64-linux-android
 mkdir -p out/lib/arm64-v8a
@@ -15,7 +19,8 @@ mkdir -p out/lib/arm64-v8a
 grep ' T ANativeActivity_onCreate$' out/symbols.txt
 "$tools/aapt2" link -I "$ANDROID_HOME/platforms/android-35/android.jar" --manifest AndroidManifest.xml -o out/raw.apk
 cd out
-zip -q -0 raw.apk lib/arm64-v8a/libmonsta.so
+cp "$bin/../sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" lib/arm64-v8a/
+zip -q -0 raw.apk lib/arm64-v8a/*.so
 "$tools/zipalign" -P 16 -f 4 raw.apk aligned.apk
 # A disposable key for local testing. No production signing credentials.
 if [[ ! -f preview.jks ]]; then

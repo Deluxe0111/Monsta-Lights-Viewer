@@ -10,7 +10,10 @@ use uuid::Uuid;
 pub const SL_MAIN_GRID: &str = "https://login.agni.lindenlab.com/cgi-bin/login.cgi";
 pub const SL_BETA_GRID: &str = "https://login.aditi.lindenlab.com/cgi-bin/login.cgi";
 
+#[cfg(not(target_os = "android"))]
 pub const CHANNEL: &str = "Aurora Viewer";
+#[cfg(target_os = "android")]
+pub const CHANNEL: &str = "Monsta Lights Mobile";
 
 #[derive(Debug, Clone)]
 pub enum StartLocation {

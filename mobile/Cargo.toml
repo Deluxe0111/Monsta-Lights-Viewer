@@ -1,6 +1,6 @@
 [package]
 name = "monsta-mobile"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
@@ -13,6 +13,9 @@ name = "monsta"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+aurora-net = { path = "../crates/aurora-net" }
+jni = "0.21.1"
+md5 = "0.8.1"
 aurora-prim = { path = "../crates/aurora-prim" }
 glam = "0.34.1"
 bytemuck = { version = "1", features = ["derive"] }

@@ -7,13 +7,15 @@ pub struct Camera {
     stick: Option<(u64, Vec2)>,
     look: Option<(u64, Vec2)>,
     motion: Vec2,
+    pad: Vec2,
+    turn: Vec2,
 }
 
 impl Default for Camera {
     fn default() -> Self {
         Self {
             position: Vec2::new(-3.2, -8.6), yaw: 0.355, pitch: 0.19,
-            stick: None, look: None, motion: Vec2::ZERO,
+            stick: None, look: None, motion: Vec2::ZERO, pad: Vec2::ZERO, turn: Vec2::ZERO,
         }
     }
 }
@@ -54,19 +56,32 @@ impl Camera {
     }
 
     pub fn cancel(&mut self) {
+        self.pad = Vec2::ZERO;
+        self.turn = Vec2::ZERO;
         self.stick = None;
         self.look = None;
         self.motion = Vec2::ZERO;
     }
 
+    pub fn sticks(&mut self, left: Vec2, right: Vec2) {
+        self.pad = filtered(left);
+        self.turn = filtered(right);
+    }
+
+    pub fn axes(&self) -> Vec2 {
+        (self.motion + self.pad).clamp_length_max(1.)
+    }
+
     pub fn moving(&self) -> bool {
-        self.motion.length_squared() > 0.0001
+        self.axes().length_squared() > 0.0001 || self.turn.length_squared() > 0.0001
     }
 
     pub fn advance(&mut self, seconds: f32, aspect: f32) -> Mat4 {
+        self.yaw += self.turn.x * 2.6 * seconds.min(0.05);
+        self.pitch = (self.pitch - self.turn.y * 1.9 * seconds.min(0.05)).clamp(-1.45, 1.45);
         let (s, c) = self.yaw.sin_cos();
         let forward = Vec2::new(s, c);
-        let velocity = Vec2::new(c, -s) * self.motion.x - forward * self.motion.y;
+        let velocity = Vec2::new(c, -s) * self.axes().x - forward * self.axes().y;
         self.position = (self.position + velocity * seconds.min(0.05) * 4.).clamp_length_max(11.3);
         let dir = (forward * self.pitch.cos()).extend(self.pitch.sin());
         let eye = self.position.extend(1.65);
@@ -89,5 +104,24 @@ fn independent_fingers_and_pause() {
     let before = c.position;
     assert!(c.advance(100., 0.5).is_finite());
     assert_eq!(before, c.position);
+    assert!(!c.moving());
+}
+
+fn filtered(raw: Vec2) -> Vec2 {
+    let radius = raw.length();
+    if !radius.is_finite() || radius <= 0.16 { return Vec2::ZERO; }
+    raw / radius * ((radius.min(1.) - 0.16) / 0.84)
+}
+
+#[test]
+fn sticks_reject_drift_and_release_on_cancel() {
+    let mut c = Camera::default();
+    c.sticks(Vec2::splat(0.09), Vec2::ZERO);
+    assert!(!c.moving());
+    c.sticks(Vec2::ONE, -Vec2::X);
+    let yaw = c.yaw;
+    c.advance(0.02, 1.);
+    assert!(c.yaw < yaw && c.axes().length() <= 1.00001);
+    c.cancel();
     assert!(!c.moving());
 }

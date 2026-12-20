@@ -2,7 +2,7 @@ name: Monsta Android
 on:
   push:
     branches: [feat/android-port]
-    paths: ['mobile/**', 'crates/aurora-prim/**']
+    paths: ['mobile/**', 'crates/aurora-prim/**', 'crates/aurora-net/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,13 +26,14 @@ jobs:
           rustup default stable
           rustup target add aarch64-linux-android
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            mobile/target
+          key: android-v2-${{ hashFiles('mobile/Cargo.toml','crates/*/Cargo.toml') }}
       - name: Test and build offline APK
         working-directory: mobile
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           bash build.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Monsta-Lights-arm64
-          path: mobile/out/Monsta-Lights.apk
-          if-no-files-found: error
