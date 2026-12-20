@@ -39,7 +39,14 @@ impl Menu {
         if self.commands.len()>=8 {return false;}
         match kind {
             2 if !value.trim().is_empty() && value.len()<=1023 && !value.chars().any(char::is_control)=>{
-                self.commands.push_back(NetCommand::Chat{message:value.to_owned(),channel:0,chat_type:ChatType::Normal});
+                // Never accidentally speak a channel command in public.
+                let (channel,message)=if value.starts_with('/') && !value.starts_with("/me ") {
+                    let Some((prefix,body))=value[1..].split_once(' ') else {return false};
+                    let Ok(channel)=prefix.parse::<i32>() else {return false};
+                    if channel==0 || body.trim().is_empty() {return false;}
+                    (channel,body)
+                } else {(0,value)};
+                self.commands.push_back(NetCommand::Chat{message:message.to_owned(),channel,chat_type:ChatType::Normal});
             }
             3 if !self.pending=>{self.requested=true;self.failed=false;}
             4 if self.teleport!=1=>{
@@ -101,6 +108,10 @@ fn only_known_landmarks_and_explicit_local_messages_are_queued() {
     assert!(!m.command(2,&"é".repeat(512)));
     assert!(m.command(2,"hello"));
     assert!(matches!(m.commands.pop_front(),Some(NetCommand::Chat{channel:0,..})));
+    assert!(!m.command(2,"// unsafe"));
+    assert!(!m.command(2,"/11"));
+    assert!(m.command(2,"/11 example"));
+    assert!(matches!(m.commands.pop_front(),Some(NetCommand::Chat{channel:11,message,..}) if message=="example"));
     let key=Uuid::from_u128(1);
     let asset=Uuid::from_u128(2);
     m.places.insert(key,("Example".into(),asset));

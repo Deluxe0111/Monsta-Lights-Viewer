@@ -1,10 +1,10 @@
-# Monsta Lights Android preview 0.7.0
+# Monsta Lights Android preview 0.8.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. There is no RLVa enforcement,
-HUD, chat, terrain, inventory browser or outfit editor in this build.
+HUD, instant messaging, terrain, inventory browser or outfit editor in this build.
 
 ## Install and check input
 
@@ -16,6 +16,30 @@ HUD, chat, terrain, inventory browser or outfit editor in this build.
    left and right halves of the screen. The sticks use a radial dead zone.
 3. Rotate the device or disconnect the controller. Check for stuck movement.
    Return from Home and check that the offline plaza still appears.
+
+## Menu and displays
+
+Tap **Menu** or press controller Start on a phone. Back or B returns to the
+grid and then closes it. Movement input is suspended while the phone panel
+covers the world. The grid changes between two and three columns.
+
+On a recognised AYN Thor the menu tries to use the secondary secure display.
+Check that the sticks still move and turn while using the lower screen.
+The small **Menu** button on the world screen brings the interface back to
+the main display for this session. Use **Settings → Menu screen** to pick
+a screen manually or restore automatic routing. Only select a trusted screen.
+Main and automatic preferences persist, explicit display IDs are temporary.
+Check the fallback by switching the second screen off.
+
+- **People** lists up to 100 other simulator avatars within 96 metres, nearest first.
+- **Local chat** keeps up to 80 messages in memory. Send speaks in nearby
+  chat. A numeric prefix such as `/11 example` sends on that channel.
+  Unsupported slash commands are rejected. No IM or group chat.
+- **Landmarks** reads up to 128 folders and 1,000 direct landmark items under
+  Landmarks. Selecting one opens confirmation. Cancel should leave the avatar
+  in place. Test travel only to a familiar destination.
+- **Camera** selects first or third person. **Region** shows coordinates
+  and streaming counters. **Settings** also toggles the status counters.
 
 ## Check login on the device
 

@@ -28,6 +28,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     static native String panel(int page);
     static native boolean command(int kind,String value);
     private FrameLayout root;
+    private LinearLayout bar;
     private MenuPanel menu;
     private Presentation lower;
     private DisplayManager displays;
@@ -42,6 +43,17 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     }
     boolean online(){return phase==3;}
     String statusText(){return statusLabel;}
+    String summary(){return stats?statusLabel:statusLabel.split("\\n",2)[0];}
+    void leave(){reset();logout();}
+    private void chrome(){
+        boolean split=lower!=null && online();
+        label.setVisibility(split?View.GONE:View.VISIBLE);
+        view.setVisibility(!split && online()?View.VISIBLE:View.GONE);
+        action.setVisibility(split?View.GONE:View.VISIBLE);
+        menuButton.setText(R.string.menu);
+        bar.setBackgroundColor(split?Color.TRANSPARENT:0xCE10162A);
+        bar.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+    }
     void stats(boolean enabled){
         stats=enabled;
         getPreferences(MODE_PRIVATE).edit().putBoolean("stats",stats).apply();
@@ -81,10 +93,11 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         root.addView(menu,new FrameLayout.LayoutParams(-1,-1));
     }
     private void toggleMenu(){
-        if(lower!=null)route(-1);
+        if(lower!=null){preference=-1;detach();showMenu();}
         else if(menu!=null)hideMenu();
         else showMenu();
     }
+    int routeChoice(){return preference;}
     void route(int target){
         preference=target;
         // Display IDs are temporary. Only remember main-screen or automatic routing.
@@ -98,7 +111,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
             lower=null;menu=null;
             old.dismiss();
         }else hideMenu();
-        menuButton.setText(R.string.menu);
+        chrome();
     }
     private void attachScreen(boolean explicit){
         if(!active)return;
@@ -109,6 +122,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
                 && (d.getFlags()&Display.FLAG_SECURE)!=0
                 && (chosen==null || d.getDisplayId()<chosen.getDisplayId()))chosen=d;
         }
+        if(menu!=null && !explicit)menu.displaysChanged();
         if(chosen==null){
             if(lower!=null || explicit){detach();showMenu();}
             return;
@@ -135,11 +149,11 @@ public final class ViewerActivity extends NativeActivity implements InputManager
             MenuPanel panel=new MenuPanel(p.getContext(),this,true);
             p.setContentView(panel);
             p.setOnDismissListener(d->{
-                if(lower==p){lower=null;menu=null;menuButton.setText(R.string.menu);if(active)showMenu();}
+                if(lower==p){lower=null;menu=null;chrome();if(active)showMenu();}
             });
             p.show();
             lower=p;menu=panel;
-            menuButton.setText(R.string.main_display);
+            chrome();
         }catch(WindowManager.InvalidDisplayException | WindowManager.BadTokenException | SecurityException ex){
             Toast.makeText(this,R.string.screen_error,Toast.LENGTH_SHORT).show();
             showMenu();
@@ -190,7 +204,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
                 updateLabel();
                 action.setText(phase == 3 ? R.string.logout : busy() ? android.R.string.cancel : R.string.login);
                 action.setEnabled(phase != 4);
-                view.setVisibility(phase == 3 ? View.VISIBLE : View.GONE);
+                chrome();
                 if (phase != 3) { first = false; view.setText(R.string.first); }
             }
             if(menu!=null)menu.tick();
@@ -259,7 +273,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
             return true;
         });
         layout.addView(world);
-        LinearLayout bar = new LinearLayout(this);
+        bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(0xCE10162A);
         int pad = (int)(getResources().getDisplayMetrics().density*12);
@@ -285,8 +299,10 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         bar.addView(action);
         layout.addView(bar,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
         layout.setOnApplyWindowInsetsListener((v,in) -> {
+            int bottom=in.getSystemWindowInsetBottom();
+            if(Build.VERSION.SDK_INT>=30)bottom=Math.max(bottom,in.getInsets(WindowInsets.Type.ime()).bottom);
             v.setPadding(in.getSystemWindowInsetLeft(),in.getSystemWindowInsetTop(),
-                in.getSystemWindowInsetRight(),in.getSystemWindowInsetBottom());
+                in.getSystemWindowInsetRight(),bottom);
             return in;
         });
         overlay.setContentView(layout);

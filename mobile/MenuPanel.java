@@ -18,7 +18,8 @@ final class MenuPanel extends LinearLayout {
     private final ViewerActivity host;
     private final boolean second;
     private final Context c;
-    private final TextView title,back;
+    private final TextView title,back,sessionStatus;
+    private final LinearLayout liveBar;
     private final ScrollView scroll;
     private final LinearLayout content;
     private EditText compose;
@@ -51,9 +52,28 @@ final class MenuPanel extends LinearLayout {
         content.setOrientation(VERTICAL);
         scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
         addView(scroll,new LayoutParams(-1,0,1));
+        liveBar=row();
+        sessionStatus=label("",12,MUTED);
+        sessionStatus.setMaxLines(2);
+        liveBar.addView(sessionStatus,new LayoutParams(0,-2,1));
+        liveBar.addView(button(R.string.logout,v->host.leave()));
+        addView(liveBar);
+        if(second)setOnApplyWindowInsetsListener((v,in)->{
+            int bottom=in.getSystemWindowInsetBottom();
+            if(android.os.Build.VERSION.SDK_INT>=30)bottom=Math.max(bottom,in.getInsets(WindowInsets.Type.ime()).bottom);
+            v.setPadding(dp(12)+in.getSystemWindowInsetLeft(),dp(6)+in.getSystemWindowInsetTop(),
+                dp(12)+in.getSystemWindowInsetRight(),dp(8)+bottom);
+            return in;
+        });
         open(0);
     }
 
+    void displaysChanged(){if(page==6){rendered=null;tick();}}
+    private void live(){
+        liveBar.setVisibility(second && host.online() && page==0?VISIBLE:GONE);
+        if(liveBar.getVisibility()==VISIBLE && !host.summary().contentEquals(sessionStatus.getText()))
+            sessionStatus.setText(host.summary());
+    }
     private int dp(int n) {return Math.round(n*c.getResources().getDisplayMetrics().density);}
     private String str(int id) {return c.getString(id);}
     private GradientDrawable box(int color) {
@@ -80,6 +100,13 @@ final class MenuPanel extends LinearLayout {
         TextView t=label(str(id),15,ACCENT);
         t.setGravity(Gravity.CENTER);t.setMinimumHeight(dp(46));t.setMinimumWidth(dp(58));
         interactive(t,click);return t;
+    }
+    private void screenOption(int id,String name){
+        TextView b=button(R.string.menu_display,v->host.route(id));
+        boolean selected=host.routeChoice()==id;
+        b.setText((selected?"✓  ":"")+name);
+        if(selected)b.setBackground(box(0xff245057));
+        line(b);
     }
     private void line(View v) {
         LayoutParams lp=new LayoutParams(-1,-2);lp.setMargins(dp(3),dp(3),dp(3),dp(3));
@@ -125,6 +152,7 @@ final class MenuPanel extends LinearLayout {
             removeView(footer);footer=null;compose=null;
         }
         page=next;rendered=null;online=host.online();selected=null;selectedName=null;
+        live();
         title.setText(TITLES[page]);
         back.setVisibility(page==0?GONE:VISIBLE);
         content.removeAllViews();scroll.scrollTo(0,0);
@@ -157,6 +185,7 @@ final class MenuPanel extends LinearLayout {
         else compose.setError(str(R.string.rejected));
     }
     void tick() {
+        live();
         if(online!=host.online()){open(0);return;}
         if(page==0 || (!online && page!=6))return;
         String data=page==6?"settings":page==4?String.valueOf(host.first):
@@ -205,12 +234,9 @@ final class MenuPanel extends LinearLayout {
                 stats.setChecked(host.stats);
                 stats.setOnCheckedChangeListener((b,on)->host.stats(on));line(stats);
                 notice(R.string.menu_display);
-                line(button(R.string.main_display,v->host.route(-1)));
-                line(button(R.string.automatic,v->host.route(-2)));
-                for(Display d:host.screens()) {
-                    TextView b=button(R.string.menu_display,v->host.route(d.getDisplayId()));
-                    b.setText(d.getName());line(b);
-                }
+                screenOption(-1,str(R.string.main_display));
+                screenOption(-2,str(R.string.automatic));
+                for(Display d:host.screens())screenOption(d.getDisplayId(),d.getName());
                 notice(R.string.screen_hint);break;
         }
     }
