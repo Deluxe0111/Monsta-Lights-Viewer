@@ -1,3 +1,6 @@
+mod model;
+mod stream;
+mod world;
 mod session;
 mod bridge;
 mod controls;
@@ -83,16 +86,15 @@ impl ApplicationHandler for Preview {
                     let snapshot = state.scene.clone();
                     drop(state);
                     if self.camera.live != snapshot.is_some() {
-                        self.camera.cancel();
-                        self.camera.live = snapshot.is_some();
+                        self.camera.set_live(snapshot.is_some());
                     }
-                    if let Some(items) = snapshot { gpu.replace(&scene::live(&items)); }
+                    if let Some(items) = snapshot { gpu.world(&items); }
                     else { gpu.replace(&scene::plaza()); }
                 } else { drop(state); }
                 let now = Instant::now();
                 let dt = self.last.replace(now).map_or(0., |t| (now - t).as_secs_f32());
                 let vp = self.camera.advance(dt, size.width as f32 / size.height as f32);
-                match gpu.draw(vp) {
+                match gpu.draw(vp, self.camera.first) {
                     Ok(()) if self.camera.moving() => window.request_redraw(),
                     Ok(()) => self.last = None,
                     Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {

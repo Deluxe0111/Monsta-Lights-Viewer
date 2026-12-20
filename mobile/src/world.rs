@@ -1,0 +1,195 @@
+//! Convert a bounded set of nearby scene nodes into one indexed mobile draw.
+use crate::{model::{self, Model}, scene::Vertex, stream::Stream};
+use aurora_net::{NetClient,objects::ObjectUpdate};
+use aurora_prim::{VolumeParams,TextureEntry,params::LL_PCODE_VOLUME};
+use glam::{Vec3,Quat};
+use std::{collections::HashMap,sync::Arc};
+
+pub struct Node {
+    pub position: Vec3,
+    pub rotation: Quat,
+    pub parent: u32,
+    pub avatar: bool,
+    pub size: Vec3,
+    pub volume: VolumeParams,
+    pub te: Option<Arc<TextureEntry>>,
+    pub point: u8,
+}
+
+impl Node {
+    pub fn from(o:ObjectUpdate) -> Option<Self> {
+        if !o.is_avatar() && o.pcode != LL_PCODE_VOLUME { return None; }
+        if !o.position.is_finite() || !o.rotation.is_finite() || !o.scale.is_finite() { return None; }
+        Some(Self {position:o.position,rotation:o.rotation,parent:o.parent_id,avatar:o.is_avatar(),
+            point:o.attachment_point(),size:o.scale,volume:o.volume,te:o.texture_entry})
+    }
+}
+
+#[derive(Default)]
+pub struct Batch {
+    pub points: Vec<Vertex>,
+    pub indices: Vec<u32>,
+    pub self_end: u32,
+    pub loaded: usize,
+    pub total: usize,
+    pub avatars: usize,
+}
+
+#[derive(Clone,Copy,Default)]
+struct Pose { p:Vec3, q:Quat }
+impl Pose {
+    fn child(self,p:Vec3,q:Quat) -> Self {
+        Self { p:self.p+self.q*p, q:self.q*q }
+    }
+}
+
+fn resolve(nodes:&HashMap<u32,Node>,id:u32,depth:u8) -> Option<(Pose,Option<(u32,Pose)>)> {
+    if depth > 12 { return None; }
+    let n = nodes.get(&id)?;
+    let (mut base,owner) = if n.parent==0 { (Pose::default(),None) }
+        else { resolve(nodes,n.parent,depth+1)? };
+    if !n.avatar && nodes.get(&n.parent).is_some_and(|p| p.avatar) {
+        if (31..=38).contains(&n.point) { return None; }
+        if let Some((p,q)) = model::anchor(n.point) { base = base.child(p,q); }
+    }
+    let pose = base.child(n.position,n.rotation);
+    Some((pose,if n.avatar { Some((id,pose)) } else { owner }))
+}
+
+pub fn agent_position(nodes:&HashMap<u32,Node>,id:u32) -> Option<Vec3> {
+    resolve(nodes,id,0).map(|r| r.0.p)
+}
+
+impl Batch {
+    fn draw(&mut self, model:&Model, pose:Pose, scale:Vec3, te:Option<&TextureEntry>, tint:Vec3) {
+        let scale = scale.clamp(Vec3::splat(0.001),Vec3::splat(256.));
+        for (i,f) in model.faces.iter().enumerate() {
+            if f.indices.is_empty() || self.points.len()+f.points.len()>320_000 ||
+                self.indices.len()+f.indices.len()>1_200_000 { continue; }
+            let mut colour = tint;
+            if let Some(t) = te {
+                let [r,g,b,a] = t.face(i).color;
+                if a<0.08 { continue; }
+                colour *= Vec3::new(r,g,b);
+            }
+            let base = self.points.len() as u32;
+            for (j,p) in f.points.iter().enumerate() {
+                let normal = Vec3::from_array(f.normals.get(j).copied().unwrap_or([0.,0.,1.]));
+                let normal = (pose.q * (normal/scale)).normalize_or_zero();
+                let light = 0.31 + 0.56*normal.dot(Vec3::new(-0.45,-0.6,0.66)).max(0.) + 0.13*normal.z;
+                self.points.push(Vertex {position:(pose.p + pose.q*(Vec3::from_array(*p)*scale)).to_array(),
+                    colour:(colour*light).to_array()});
+            }
+            for tri in f.indices.chunks_exact(3) {
+                if tri.iter().all(|i| (*i as usize)<f.points.len()) {
+                    self.indices.extend(tri.iter().map(|i| base+u32::from(*i)));
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct World {
+    pub nodes: HashMap<u32,Node>,
+    pub stream: Stream,
+    prims: Vec<(VolumeParams,Model)>,
+}
+
+impl World {
+    pub fn clear(&mut self,net:&NetClient) {
+        self.nodes.clear();
+        self.stream.clear(net);
+    }
+
+    pub fn build(&mut self,net:&NetClient,origin:Vec3,local:Option<u32>,yaw:f32) -> Batch {
+        let mut out = Batch::default();
+        let body = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2-yaw);
+        let mut queue = Vec::new();
+        for (&id,n) in &self.nodes {
+            let Some((pose,owner)) = resolve(&self.nodes,id,0) else { continue };
+            let own = owner.is_some_and(|(a,_)| Some(a)==local);
+            let distance = (owner.map_or(pose.p,|(_,p)|p.p)-origin).length_squared();
+            if !distance.is_finite() || distance > 48.*48. { continue; }
+            let priority = if own { 0 } else if n.avatar { 1 } else { 2 };
+            queue.push((priority,distance,id,pose,owner));
+        }
+        queue.sort_unstable_by(|a,b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
+        let own_pose = Pose { p:Vec3::ZERO,q:body };
+        out.draw(&model::BODY,own_pose,Vec3::ONE,None,Vec3::new(0.46,0.33,0.85));
+        out.self_end = out.indices.len() as u32;
+        let mut generated = 0;
+        for (priority,_,id,mut pose,owner) in queue.into_iter().take(1800) {
+            let n = &self.nodes[&id];
+            pose.p -= origin;
+            if n.avatar {
+                if priority!=0 {
+                    out.avatars+=1;
+                    if out.avatars<=12 {
+                        out.draw(&model::BODY,pose,Vec3::ONE,None,Vec3::new(0.14,0.68,0.67));
+                    }
+                }
+                continue;
+            }
+            if let Some(sculpt) = n.volume.sculpt {
+                if !sculpt.is_mesh() { continue; }
+                out.total+=1;
+                let Some(m) = self.stream.get(net,sculpt.texture) else { continue };
+                out.loaded+=1;
+                if m.rigged && owner.is_some() {
+                    let (_,mut anchor) = owner.unwrap_or_default();
+                    anchor.p-=origin;
+                    if priority==0 { anchor = own_pose; }
+                    out.draw(m,anchor,Vec3::ONE,n.te.as_deref(),Vec3::splat(0.85));
+                } else {
+                    out.draw(m,pose,n.size,n.te.as_deref(),Vec3::splat(0.85));
+                }
+            } else {
+                let index = if let Some(i) = self.prims.iter().position(|(v,_)| *v==n.volume) { i }
+                else {
+                    if generated>=32 { continue; }
+                    if self.prims.len()>=384 { self.prims.remove(0); }
+                    generated+=1;
+                    self.prims.push((n.volume,model::prim(&n.volume)));
+                    self.prims.len()-1
+                };
+                out.draw(&self.prims[index].1,pose,n.size,n.te.as_deref(),Vec3::splat(0.82));
+            }
+            if priority==0 { out.self_end = out.indices.len() as u32; }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn node(parent:u32,position:Vec3) -> Node {
+        Node {parent,position,rotation:Quat::IDENTITY,avatar:false,size:Vec3::ONE,
+            volume:aurora_prim::RawShape::default().to_params(),point:0,te:None}
+    }
+    #[test]
+    fn links_rotate_without_scaling_and_cycles_stop() {
+        let mut nodes = HashMap::new();
+        let mut parent = node(0,Vec3::X);
+        parent.rotation=Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        parent.size=Vec3::splat(4.);
+        nodes.insert(1,parent);
+        nodes.insert(2,node(1,Vec3::X));
+        assert!((agent_position(&nodes,2).unwrap()-Vec3::X-Vec3::Y).length()<0.001);
+        nodes.get_mut(&1).unwrap().parent=2;
+        assert!(agent_position(&nodes,2).is_none());
+    }
+    #[test]
+    fn hud_and_missing_parents_stay_out_of_world() {
+        let mut nodes=HashMap::new();
+        let mut hud=node(2,Vec3::ZERO);
+        hud.point=31;
+        nodes.insert(1,hud);
+        assert!(resolve(&nodes,1,0).is_none());
+        let mut av=node(0,Vec3::ZERO);
+        av.avatar=true;
+        nodes.insert(2,av);
+        assert!(resolve(&nodes,1,0).is_none());
+    }
+}

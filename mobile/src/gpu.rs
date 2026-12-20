@@ -14,6 +14,8 @@ pub struct Gpu {
     group: w::BindGroup,
     vertices: w::Buffer,
     count: u32,
+    indices: Option<w::Buffer>,
+    indexed: Option<(u32,u32)>,
 }
 
 impl Gpu {
@@ -69,11 +71,26 @@ impl Gpu {
         });
         Ok(Self {
             surface, device, queue, config, depth: None, pipeline, camera,
-            group, vertices, count: mesh.len() as u32,
+            group, vertices, indices: None, indexed: None, count: mesh.len() as u32,
         })
     }
 
+    pub fn world(&mut self, scene:&crate::world::Batch) {
+        self.replace(&scene.points);
+        self.indexed = Some((scene.self_end,scene.indices.len() as u32));
+        if scene.indices.is_empty() { return; }
+        let data: &[u8] = bytemuck::cast_slice(&scene.indices);
+        if self.indices.as_ref().is_none_or(|b| b.size() < data.len() as u64) {
+            self.indices = Some(self.device.create_buffer(&w::BufferDescriptor {
+                label: Some("Region triangles"), size: (data.len() as u64).next_power_of_two(),
+                usage: w::BufferUsages::INDEX | w::BufferUsages::COPY_DST, mapped_at_creation:false,
+            }));
+        }
+        if let Some(b) = &self.indices { self.queue.write_buffer(b,0,data); }
+    }
+
     pub fn replace(&mut self, data: &[Vertex]) {
+        self.indexed = None;
         self.count = data.len() as u32;
         if data.is_empty() { return; }
         let bytes = bytemuck::cast_slice(data);
@@ -101,7 +118,7 @@ impl Gpu {
         }).create_view(&Default::default()));
     }
 
-    pub fn draw(&self, matrix: glam::Mat4) -> Result<(), w::SurfaceError> {
+    pub fn draw(&self, matrix: glam::Mat4, first:bool) -> Result<(), w::SurfaceError> {
         let Some(depth) = &self.depth else { return Ok(()) };
         let frame = self.surface.get_current_texture()?;
         let view = frame.texture.create_view(&Default::default());
@@ -126,7 +143,13 @@ impl Gpu {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.group, &[]);
             pass.set_vertex_buffer(0, self.vertices.slice(..));
-            pass.draw(0..self.count, 0..1);
+            if let Some((own,end)) = self.indexed {
+                if let Some(buffer) = &self.indices {
+                    pass.set_index_buffer(buffer.slice(..),w::IndexFormat::Uint32);
+                    let start = if first { own } else { 0 };
+                    if start < end { pass.draw_indexed(start..end,0,0..1); }
+                }
+            } else { pass.draw(0..self.count, 0..1); }
         }
         self.queue.submit([encoder.finish()]);
         frame.present();

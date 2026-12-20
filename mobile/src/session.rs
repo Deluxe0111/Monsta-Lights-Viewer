@@ -9,7 +9,11 @@ pub struct State {
     pub phase: i32, // See status mapping in ViewerActivity.
     pub stop: bool,
     pub generation: u64,
-    pub scene: Option<Vec<Marker>>,
+    pub scene: Option<std::sync::Arc<crate::world::Batch>>,
+    pub first: bool,
+    pub loaded: usize,
+    pub total: usize,
+    pub avatars: usize,
     pub input: (Vec2, f32, f32),
     pub region: String,
 }
@@ -19,18 +23,15 @@ pub fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-#[derive(Clone, Copy)]
-pub struct Marker {
-    pub position: Vec3,
-    pub size: Vec3,
-    pub rotation: Quat,
-    pub colour: Vec3,
-}
 
 pub fn start(req: LoginRequest) {
     let mut s = state();
     if (1..=4).contains(&s.phase) { return; }
     s.phase = 1;
+    s.first = false;
+    s.loaded = 0;
+    s.total = 0;
+    s.avatars = 0;
     s.stop = false;
     s.input = Default::default();
     drop(s);
@@ -87,7 +88,9 @@ fn session(req: LoginRequest) -> i32 {
     let mut local = None;
     let mut position = None;
     let mut names: HashMap<u64,String> = HashMap::new();
-    let mut objects: HashMap<u32, Marker> = HashMap::new();
+    let mut world = crate::world::World::default();
+    let mut last_yaw = f32::NAN;
+    let mut bases = HashMap::new();
     let mut tick = Instant::now();
     let mut frame = Instant::now();
     let mut dirty = true;
@@ -103,21 +106,23 @@ fn session(req: LoginRequest) -> i32 {
         }
         if tick.elapsed() >= Duration::from_millis(33) && closing.is_none() {
             tick = Instant::now();
+            if let (Some(id),Some(_)) = (local,position) {
+                if let Some(at) = crate::world::agent_position(&world.nodes,id) { position=Some(at); }
+            }
             if let Some(origin) = position {
-                let input = state().input;
-                net.set_controls(controls(origin, input));
+                let (input,first) = { let s = state(); (s.input,s.first) };
+                let mut c = controls(origin, input);
+                c.camera_center = origin + crate::controls::eye_offset(c.camera_at, first);
+                net.set_controls(c);
+                dirty |= world.stream.poll(&net) || input.1 != last_yaw || frame.elapsed() >= Duration::from_secs(2);
                 if dirty && frame.elapsed() >= Duration::from_millis(125) {
-                    let mut markers = Vec::new();
-                    for item in objects.values() {
-                        let offset: Vec3 = item.position - origin;
-                        if offset.length_squared() <= 48. * 48. {
-                            markers.push(Marker { position: offset, ..*item });
-                        }
-                    }
-                    markers.sort_unstable_by(|a,b| a.position.length_squared().total_cmp(&b.position.length_squared()));
-                    markers.truncate(768);
+                    let batch = world.build(&net,origin,local,input.1);
+                    last_yaw = input.1;
                     let mut s = state();
-                    s.scene = Some(markers);
+                    s.loaded = batch.loaded;
+                    s.total = batch.total;
+                    s.avatars = batch.avatars;
+                    s.scene = Some(std::sync::Arc::new(batch));
                     s.generation += 1;
                 crate::bridge::wake();
                     frame = Instant::now();
@@ -147,72 +152,72 @@ fn session(req: LoginRequest) -> i32 {
                 let mut s = state();
                 if !s.stop { s.phase = 2; }
             }
+            NetEvent::Capabilities {handle, caps} => {
+                if let Some(base) = caps.get("ViewerAsset").or_else(|| caps.get("GetMesh2")).or_else(|| caps.get("GetMesh")) {
+                    bases.insert(handle,base.clone());
+                    if region == Some(handle) {
+                        world.stream.base = Some(base.clone());
+                        dirty = true;
+                    }
+                }
+            }
             NetEvent::RegionHandshake(r) => {
                 if Some(r.handle) == region { state().region = r.name.clone(); }
                 names.insert(r.handle, r.name.clone());
             }
             NetEvent::MainRegionChanged { handle } if Some(handle) != region => {
-                objects.clear();
+                world.clear(&net);
                 local = None;
                 position = None;
                 started = Instant::now();
                 region = Some(handle);
+                world.stream.base = bases.get(&handle).cloned();
                 let mut s = state();
-                s.scene = Some(Vec::new());
+                s.scene = Some(Default::default());
                 s.generation += 1;
                 crate::bridge::wake();
                 s.phase = 2;
             }
             NetEvent::AgentMovementComplete { handle, position: p, .. } if p.is_finite() => {
-                if region != Some(handle) { objects.clear(); local = None; }
+                if region != Some(handle) { world.clear(&net); local = None; }
                 region = Some(handle);
+                world.stream.base = bases.get(&handle).cloned();
                 position = Some(p);
                 let mut s = state();
                 if s.stop { continue; }
                 s.phase = 3;
                 s.region = names.get(&handle).cloned().unwrap_or_default();
-                s.scene = Some(Vec::new());
+                s.scene = Some(Default::default());
                 s.generation += 1;
                 crate::bridge::wake();
                 dirty = true;
             }
             NetEvent::ObjectUpdates { handle, objects: batch } if Some(handle) == region => {
                 for o in batch {
-                    objects.remove(&o.local_id);
-                    dirty = true;
-                    if o.parent_id != 0 || !o.position.is_finite() { continue; }
-                    if Some(o.full_id) == agent {
-                        local = Some(o.local_id);
-                        if position.is_some() { position = Some(o.position); }
-                        continue;
-                    }
-                    if objects.len() >= 8192 || !o.scale.is_finite() || !o.rotation.is_finite() { continue; }
-                    let avatar = o.is_avatar();
-                    let colour = if avatar { Vec3::new(0.08, 0.9, 0.7) }
-                        else if let Some(te) = &o.texture_entry {
-                            let [r,g,b,a] = te.face(0).color;
-                            if a < 0.1 { continue; }
-                            Vec3::new(r,g,b) * 0.72
-                        } else { Vec3::splat(0.45) };
-                    let size = if avatar { Vec3::new(0.48,0.48,1.8) } else { o.scale };
-                    objects.insert(o.local_id, Marker { position: o.position, size, rotation: o.rotation, colour });
+                    let id = o.local_id;
+                    if Some(o.full_id) == agent { local = Some(id); }
+                    world.nodes.remove(&id);
+                    if world.nodes.len() >= 16384 && !o.is_avatar() { continue; }
+                    if let Some(node) = crate::world::Node::from(o) { world.nodes.insert(id,node); }
                 }
+                dirty = true;
             }
             NetEvent::TerseUpdates { handle, updates } if Some(handle) == region => {
                 for u in updates {
                     if !u.position.is_finite() || !u.rotation.is_finite() { continue; }
-                    if Some(u.local_id) == local && position.is_some() {
-                        position = Some(u.position);
-                        dirty = true;
-                    } else if let Some(item) = objects.get_mut(&u.local_id) {
+                    if let Some(item) = world.nodes.get_mut(&u.local_id) {
                         item.position = u.position;
                         item.rotation = u.rotation;
+                        if let Some(te) = u.texture_entry { item.te = Some(te); }
                         dirty = true;
                     }
                 }
             }
             NetEvent::ObjectsKilled { handle, local_ids } if Some(handle) == region => {
-                for id in local_ids { objects.remove(&id); }
+                for id in local_ids {
+                    world.nodes.remove(&id);
+                    if local==Some(id) { local=None; }
+                }
                 dirty = true;
             }
             NetEvent::LoggedOut => return 0,

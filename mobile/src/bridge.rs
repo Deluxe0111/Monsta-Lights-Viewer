@@ -23,6 +23,7 @@ pub fn apply(camera: &mut Camera) {
             1 => camera.drag(id as u64, Vec2::new(x,y)),
             2 => camera.up(id as u64),
             3 => camera.sticks(Vec2::new(x,y), Vec2::new(z,w)),
+            5 if camera.live => camera.first = id != 0,
             _ => camera.cancel(),
         }
     }
@@ -50,7 +51,9 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_logout(_:JNI
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_status(env:JNIEnv,_:JClass) -> jstring {
     let s = session::state();
-    let code = format!("{}:{}",s.phase,s.region);
+    let code = if s.phase == 3 {
+        format!("3:{}  ·  {} / {}  ·  {}", s.region, s.loaded, s.total, s.avatars)
+    } else { format!("{}:", s.phase) };
     drop(s);
     env.new_string(code).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }

@@ -6,8 +6,8 @@ use glam::{Quat, Vec3};
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
-    position: [f32; 3],
-    colour: [f32; 3],
+    pub position: [f32; 3],
+    pub colour: [f32; 3],
 }
 
 pub fn plaza() -> Vec<Vertex> {
@@ -65,35 +65,4 @@ fn plaza_contains_finite_triangles() {
     let vertices = plaza();
     assert!(vertices.len() > 300 && vertices.len() % 3 == 0);
     assert!(vertices.iter().all(|v| v.position.iter().all(|x| x.is_finite())));
-}
-
-// Draw root bounds until the live material and mesh decoders are connected.
-pub fn live(items: &[crate::session::Marker]) -> Vec<Vertex> {
-    let mut out = Vec::with_capacity(items.len() * 36);
-    let eye = Vec3::Z * 0.65;
-    for m in items {
-        let extent = m.size.clamp(Vec3::splat(0.01), Vec3::splat(256.)) * 0.5;
-        let local = m.rotation.conjugate() * (eye - m.position);
-        if local.abs().cmplt(extent).all() { continue; }
-        for (n, u, v) in [(Vec3::X,Vec3::Y,Vec3::Z),(Vec3::Y,Vec3::Z,Vec3::X),(Vec3::Z,Vec3::X,Vec3::Y)] {
-            for sign in [-1.,1.] {
-                let normal = n * sign;
-                let light = 0.35 + 0.65 * (m.rotation * normal).dot(Vec3::new(-0.45,-0.6,0.66)).max(0.);
-                for corner in [-u-v,u-v,u+v,-u-v,u+v,v-u] {
-                    let p = m.position + m.rotation * ((normal + corner) * extent);
-                    out.push(Vertex { position: p.to_array(), colour: (m.colour * light).to_array() });
-                }
-            }
-        }
-    }
-    out
-}
-
-#[test]
-fn bounds_skip_enclosing_shells() {
-    let mut m = crate::session::Marker { position: Vec3::ZERO, size: Vec3::splat(4.),
-        rotation: Quat::IDENTITY, colour: Vec3::ONE };
-    assert!(live(&[m]).is_empty());
-    m.position = Vec3::X * 5.;
-    assert_eq!(live(&[m]).len(), 36);
 }

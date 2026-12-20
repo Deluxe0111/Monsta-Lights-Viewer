@@ -2,6 +2,7 @@ use glam::{Mat4, Vec2, Vec3};
 
 pub struct Camera {
     pub live: bool,
+    pub first: bool,
     position: Vec2,
     yaw: f32,
     pitch: f32,
@@ -15,13 +16,20 @@ pub struct Camera {
 impl Default for Camera {
     fn default() -> Self {
         Self {
-            live: false, position: Vec2::new(-3.2, -8.6), yaw: 0.355, pitch: 0.19,
+            live: false, first: false, position: Vec2::new(-3.2, -8.6), yaw: 0.355, pitch: 0.19,
             stick: None, look: None, motion: Vec2::ZERO, pad: Vec2::ZERO, turn: Vec2::ZERO,
         }
     }
 }
 
 impl Camera {
+    pub fn set_live(&mut self, live: bool) {
+        self.cancel();
+        self.live = live;
+        self.first = false;
+        self.pitch = if live { -0.18 } else { 0.19 };
+    }
+
     pub fn down(&mut self, id: u64, point: Vec2, left: bool) {
         let slot = if left { &mut self.stick } else { &mut self.look };
         if slot.is_none() {
@@ -85,12 +93,14 @@ impl Camera {
         let forward = Vec2::new(s, c);
         let velocity = Vec2::new(c, -s) * self.axes().x - forward * self.axes().y;
         if self.live {
-            crate::session::state().input = (self.axes(), self.yaw, self.pitch);
+            let mut s = crate::session::state();
+            s.input = (self.axes(), self.yaw, self.pitch);
+            s.first = self.first;
         } else {
             self.position = (self.position + velocity * seconds.min(0.05) * 4.).clamp_length_max(11.3);
         }
         let dir = (forward * self.pitch.cos()).extend(self.pitch.sin());
-        let eye = if self.live { Vec3::Z * 0.65 } else { self.position.extend(1.65) };
+        let eye = if self.live { eye_offset(dir, self.first) } else { self.position.extend(1.65) };
         let view = glam::camera::rh::view::look_at_mat4(eye, eye + dir, Vec3::Z);
         glam::camera::rh::proj::directx::perspective_infinite_reverse(1.13, aspect, 0.07) * view
     }
@@ -130,4 +140,17 @@ fn sticks_reject_drift_and_release_on_cancel() {
     assert!(c.yaw < yaw && c.axes().length() <= 1.00001);
     c.cancel();
     assert!(!c.moving());
+}
+
+// Keep the simulator interest camera and the rendered eye at the same point.
+pub fn eye_offset(dir: Vec3, first: bool) -> Vec3 {
+    if first { Vec3::Z * 0.65 } else { Vec3::Z * 0.38 - dir * 3.35 }
+}
+
+#[test]
+fn chase_camera_follows_heading_and_keeps_feet_visible() {
+    for dir in [Vec3::Y, Vec3::X, -Vec3::Y] {
+        assert!(eye_offset(dir, false).dot(dir) < -3.);
+        assert_eq!(eye_offset(dir, true), Vec3::Z * 0.65);
+    }
 }

@@ -22,7 +22,8 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     private final Handler main = new Handler(Looper.getMainLooper());
     private Dialog overlay;
     private AlertDialog form;
-    private Button action;
+    private Button action, view;
+    private boolean first;
     private TextView label;
     private int phase;
     private int controller = -1;
@@ -38,6 +39,8 @@ public final class ViewerActivity extends NativeActivity implements InputManager
                 label.setText(states[phase] + (phase == 3 ? "  " + current.substring(sep+1) : ""));
                 action.setText(phase == 3 ? R.string.logout : busy() ? android.R.string.cancel : R.string.login);
                 action.setEnabled(phase != 4);
+                view.setVisibility(phase == 3 ? View.VISIBLE : View.GONE);
+                if (phase != 3) { first = false; view.setText(R.string.first); }
             }
             main.postDelayed(this, 300);
         }
@@ -100,6 +103,14 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         action = new Button(this);
         action.setOnClickListener(v -> { reset(); if (busy()) logout(); else showForm(); });
         bar.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        view = new Button(this);
+        view.setText(R.string.first);
+        view.setOnClickListener(v -> {
+            first = !first;
+            input(5,first ? 1 : 0,0,0,0,0);
+            view.setText(first ? R.string.third : R.string.first);
+        });
+        bar.addView(view);
         bar.addView(action);
         layout.addView(bar,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
         layout.setOnApplyWindowInsetsListener((v,in) -> {
