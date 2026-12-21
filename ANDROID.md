@@ -1,4 +1,4 @@
-# Monsta Lights Android preview 0.15.0
+# Monsta Lights Android preview 0.16.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
@@ -61,6 +61,34 @@ the report clears and the attachment cannot reapply rules until re-enabled.
    left and right halves of the screen. The sticks use a radial dead zone.
 3. Rotate the device or disconnect the controller. Check for stuck movement.
    Return from Home and check that the offline plaza still appears.
+
+## Interaction review and device checks (0.16.0)
+
+| Area | Mobile behavior | Still missing |
+| --- | --- | --- |
+| People | Nearby and Friends open a direct IM or show actions to invite or request a teleport. Nearby can offer friendship. Friends use the login list and simulator presence updates. Groups supports chat and active group selection. | Search, friend rights, group roles and invitations |
+| Requests | The Menu count leads to pending friendship, teleport and script prompts. The same window shows balance, transactions, alerts and teleport errors for this session. | Inventory offers, background notifications and offline retrieval |
+| Script permissions | Review the object, owner and requested permissions. Accept requires a second tap. Unsupported combinations, debit and persistent experience access can only be declined. | Experience management, permissions history and individual permission selection |
+| Movement | Stand, sit on ground, jump, toggle flight, step up or down, return home, cancel an eligible teleport and release script controls. | Continuous altitude input and automated navigation |
+
+The world wheel already handles object touch, sit, inspection, contents,
+payments, purchases, take/delete and attachment removal. Script dialogs and
+text boxes use the main screen. The next interaction gaps, in priority order, are
+
+1. Inventory delivery, browsing and wear/remove workflows. These also unblock
+   shared-folder RLVa commands. Receiving a folder is separate from wearing it.
+2. Experience consent, revocation and clear warnings about persistent access.
+3. Group invitations with fee disclosure, notices and friend rights.
+4. Resident search and profile actions outside the nearby list.
+5. Persistent navigation targets, maps, voice and background notifications.
+
+On a phone and a Thor, test the following with consenting test accounts.
+A queued action has not yet been confirmed by the simulator.
+
+1. Open People, switch tabs, start a friend IM outside nearby range and change the active group. Verify the updated group title. Check presence after the friend reconnects.
+2. Exchange a friendship offer, teleport offer and teleport request. Check the Menu count, decline one and accept another. Verify the correct destination. Try jumping and flying using the new controller shortcut choices. Check land, ground sit and stand. Region rules can prevent flight.
+3. Use a test seat that requests animation permission. Verify the named permission and owner before accepting. Send a second request and decline. Confirm prompts disappear after expiry or a region crossing. Never grant debit to test this.
+4. With RLVa enabled, test sit, unsit, fly, jump, setgroup, tplure, tprequest, showloc and teleport restrictions. Verify release restores controls. Cancel a teleport only when offered. Verify clearing activity preserves pending requests.
 
 ## Menu and displays
 
