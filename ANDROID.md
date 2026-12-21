@@ -1,10 +1,10 @@
-# Monsta Lights Android preview 0.12.1
+# Monsta Lights Android preview 0.13.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. There is no RLVa enforcement,
-HUD, instant messaging, terrain, inventory browser or outfit editor in this build.
+HUD, terrain, inventory browser or outfit editor in this build.
 
 ## Install and check input
 
@@ -35,12 +35,38 @@ login, stick input while using the panel, and unplugging a secondary screen.
 - **People** lists up to 100 other simulator avatars within the configured radius, nearest first.
 - **Local chat** keeps up to 80 messages in memory. Send speaks in nearby
   chat. A numeric prefix such as `/11 example` sends on that channel.
-  Unsupported slash commands are rejected. No IM or group chat.
+  Unsupported slash commands are rejected.
+- **IMs** shows active chats and available group memberships. Select a
+  group to open its chat. Use **People → IM** to message a nearby resident.
+  Opening a session invitation requests entry. Group replies require a
+  connected session. Direct outgoing messages appear when queued, which
+  does not confirm delivery. Group messages rely on simulator echo.
+
 - **Landmarks** reads up to 128 folders and 1,000 direct landmark items under
   Landmarks. Selecting one opens confirmation. Cancel should leave the avatar
   in place. Test travel only to a familiar destination.
 - **Camera** selects first or third person. **Region** shows coordinates
   and streaming counters. **Settings** also toggles the status counters.
+
+### World chat overlay
+
+The bottom-left preview shows the latest three messages over the world.
+Drag the text to keep moving. Swipe horizontally across the strip below it
+to reach more conversations. Circles represent residents and rounded squares
+represent group chats. Initials stand in for missing or loading pictures.
+On phones, tap a tab to preview and tap the selected tab or text to open the
+full conversation. On a dual-screen device with the menu on the lower
+display, a tab also opens the matching full window there. The selected
+conversation is visible on the world screen, including private messages.
+
+Test with two accounts. Start with Local, open an IM from People, then
+switch with an unsent draft. Check each draft stays with its recipient.
+Confirm the newest message is readable after a long line and that swiping
+the strip leaves the camera still. Test a group with an insignia and check
+reply routing. Verify the strip clears on logout. Each session holds up to
+64 IM conversations with 80 lines each. Chat and drafts are memory-only.
+Offline retrieval, cross-login history and background notifications are
+outside this preview.
 
 ## Settings
 

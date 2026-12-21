@@ -13,7 +13,7 @@ struct Thread {
 impl Thread {
     fn key(&self)->String {format!("{}{}",if self.group {'g'}else{'d'},self.id)}
     fn add(&mut self,name:&str,body:&str){
-        if body.is_empty(){return}
+        if body.is_empty(){return;}
         if self.lines.len()>=80 {self.lines.pop_front();}
         self.lines.push_back(format!("{}\t{}",clean(name),clean(body)));
         self.total+=1;
@@ -33,9 +33,14 @@ pub struct Inbox {
     pub icons:HashMap<Uuid,Vec<u8>>,
 }
 
+fn sender(name:&str)->String{
+    let label=clean(name);
+    if label.trim().is_empty(){"?".to_owned()}else{label}
+}
+
 impl Inbox {
     fn find(&mut self,id:Uuid,group:bool,name:&str)->Option<&mut Thread>{
-        if id.is_nil() || id==self.me {return None}
+        if id.is_nil() || id==self.me {return None;}
         if let Some(index)=self.threads.iter().position(|t|t.id==id && t.group==group){
             return self.threads.get_mut(index)
         }
@@ -58,8 +63,10 @@ impl Inbox {
         rows.sort_by(|a,b|a[37..].cmp(&b[37..]));
         rows.join("\n")
     }
-    pub fn history(&self,index:usize)->String{
-        self.threads.get(index).map(|t|t.lines.iter().cloned().collect::<Vec<_>>().join("\n")).unwrap_or_default()
+    pub fn history(&self,index:usize)->String{self.tail(index,80)}
+    pub fn tail(&self,index:usize,n:usize)->String{
+        self.threads.get(index).map(|t|t.lines.iter().skip(t.lines.len().saturating_sub(n))
+            .map(|x|x.as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default()
     }
     pub fn next_profile(&mut self)->Option<NetCommand>{
         let t=self.threads.iter_mut().find(|t|!t.profile && t.picture.is_nil())?;
@@ -128,19 +135,20 @@ impl Inbox {
                 t.picture=p.insignia;t.name=clean(&p.name);
             },
             NetEvent::InstantMessage(im) if im.dialog==0 && !im.from_group && im.to_agent_id==self.me=>{
-                if let Some(t)=self.find(im.from_agent_id,false,&im.from_name){t.add(&im.from_name,&im.message);}
+                if let Some(t)=self.find(im.from_agent_id,false,&im.from_name){t.add(&sender(&im.from_name),&im.message);}
             }
             NetEvent::SessionInvite(inv)=>{
                 if let Some(t)=self.find(inv.session,true,&inv.session_name){
                     if t.status!=Status::Ready {t.status=Status::Invite;}
-                    t.add(&inv.from_name,&inv.message);
+                    t.add(&sender(&inv.from_name),&inv.message);
                 }
             }
             NetEvent::InstantMessage(im) if im.dialog==17=>{
                 let mine=im.from_agent_id==self.me;
                 if let Some(t)=self.find(im.session_id,true,""){
                     t.status=Status::Ready;
-                    t.add(if mine{""}else{&im.from_name},&im.message);
+                    let by=if mine{String::new()}else{sender(&im.from_name)};
+                    t.add(&by,&im.message);
                 }
             }
             NetEvent::SessionStarted{temp_session,session,success,..}=>{
@@ -164,6 +172,26 @@ impl Inbox {
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn incoming_dialogs_are_isolated_and_preview_follows_latest(){
+        let me=Uuid::from_u128(88);
+        let peer=Uuid::from_u128(77);
+        let mut inbox=Inbox{me,..Default::default()};
+        let im=|dialog,text:String|NetEvent::InstantMessage(aurora_net::InstantMessage{
+            from_agent_id:peer,from_name:"Peer".into(),to_agent_id:me,dialog,
+            session_id:Uuid::from_u128(33),message:text,offline:false,from_group:false,
+            binary_bucket:Vec::new(),timestamp:0});
+        inbox.event(im(4,"offer".into()));
+        assert!(inbox.tabs().is_empty());
+        for n in 0..100{inbox.event(im(0,n.to_string()));}
+        assert_eq!(inbox.history(0).lines().count(),80);
+        assert_eq!(inbox.tail(0,3),"Peer\t97\nPeer\t98\nPeer\t99");
+        assert!(matches!(inbox.next_profile(),Some(NetCommand::RequestProfile(id)) if id==peer));
+        assert!(inbox.next_profile().is_none());
+        inbox.event(im(17,"group".into()));
+        assert_eq!(inbox.history(1),"Peer\tgroup");
+        assert!(!inbox.history(0).contains("group"));
+    }
     #[test]
     fn direct_ims_are_bound_to_a_known_peer(){
         let mut inbox=Inbox::default();

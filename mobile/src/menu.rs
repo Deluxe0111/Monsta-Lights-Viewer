@@ -27,6 +27,12 @@ pub struct Menu {
 impl Menu {
     pub fn snapshot(&self,page:i32)->String {
         match page {
+            10=>{
+                let mut tail=self.chat.iter().rev().filter(|(object,_)|!self.hide_objects || !object)
+                    .take(3).map(|(_,s)|s.as_str()).collect::<Vec<_>>();
+                tail.reverse();tail.join("\n")
+            }
+            200..=263=>self.inbox.tail((page-200) as usize,3),
             8=>self.inbox.tabs(),
             9=>self.inbox.available(),
             100..=163=>self.inbox.history((page-100) as usize),

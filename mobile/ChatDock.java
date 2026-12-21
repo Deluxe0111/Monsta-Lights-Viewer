@@ -22,7 +22,10 @@ final class ChatDock extends LinearLayout {
     final HashMap<String,String> drafts=new HashMap<>();
     final HashMap<String,Bitmap> pictures=new HashMap<>();
     private final HashMap<String,Integer> seen=new HashMap<>();
-    String selected=LOCAL, revision="", last=null;
+    String selected=LOCAL, last=null;
+    int textWidth;
+    private String cachedData, cachedTitle;
+    private int cachedWidth,cachedFont;
     static final class Tab {
         final String key,name,image;
         final int page,total,status;
@@ -73,12 +76,13 @@ final class ChatDock extends LinearLayout {
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     @Override protected void onMeasure(int w,int h){
         int width=MeasureSpec.getSize(w);
-        preview.setMaxWidth(Math.min(dp(380),width<dp(500)?width-dp(18):width*55/100));
+        textWidth=Math.max(dp(72),Math.min(dp(380),width<dp(500)?width-dp(18):width*55/100));
+        preview.setMaxWidth(textWidth);
         super.onMeasure(w,h);
     }
     void clear(){
         setVisibility(GONE);tabs.clear();pictures.clear();drafts.clear();seen.clear();
-        selected=LOCAL;revision="";last=null;preview.setText("");row.removeAllViews();
+        selected=LOCAL;cachedData=null;cachedTitle=null;last=null;preview.setText("");row.removeAllViews();
     }
     void refresh(){
         String raw=ViewerActivity.panel(8);
@@ -114,21 +118,28 @@ final class ChatDock extends LinearLayout {
     }
     void updateText(){
         Tab t=tabs.get(selected);if(t==null)return;
-        String[] lines=contents(selected).split("\n");
+        int font=Math.max(12,Math.min(18,host.options.get(Options.Key.FONT)-1));
+        String data=ViewerActivity.panel(t.page==2?10:t.page+100);
+        if(data==null)return;
+        if(font==cachedFont && textWidth==cachedWidth && data.equals(cachedData) && t.name.equals(cachedTitle))return;
+        cachedFont=font;cachedWidth=textWidth;cachedData=data;cachedTitle=t.name;
+        preview.setTextSize(font);
+        int available=Math.max(dp(60),textWidth-dp(12));
+        String[] lines=data.split("\n");
         SpannableStringBuilder out=new SpannableStringBuilder();
-        if(!LOCAL.equals(selected))caption(out,t.name+"\n");
+        if(!LOCAL.equals(selected))caption(out,TextUtils.ellipsize(t.name,preview.getPaint(),available,TextUtils.TruncateAt.END)+"\n");
         for(int i=Math.max(0,lines.length-3);i<lines.length;i++){
             int split=lines[i].indexOf('\t');if(split<0)continue;
             String who=split==0?host.getString(R.string.chat_you):lines[i].substring(0,split);
-            caption(out,who+"  ");
-            String body=lines[i].substring(split+1);
-            out.append(body.codePointCount(0,body.length())>90?body.substring(0,body.offsetByCodePoints(0,89))+"…":body);
+            SpannableStringBuilder message=new SpannableStringBuilder();
+            caption(message,TextUtils.ellipsize(who,preview.getPaint(),available*0.39f,TextUtils.TruncateAt.END)+"  ");
+            message.append(lines[i].substring(split+1));
+            out.append(TextUtils.ellipsize(message,preview.getPaint(),available,TextUtils.TruncateAt.END));
             if(i+1<lines.length)out.append('\n');
         }
+        if(out.length()>0 && out.charAt(out.length()-1)=='\n')out.delete(out.length()-1,out.length());
         if(out.length()==0)out.append(host.getString(R.string.near_chat));
-        if(!TextUtils.equals(out,preview.getText()))preview.setText(out);
-        int font=Math.max(12,Math.min(18,host.options.get(Options.Key.FONT)-1));
-        if(preview.getTag()==null || !preview.getTag().equals(font)){preview.setTextSize(font);preview.setTag(font);}
+        preview.setText(out);
     }
     static void caption(SpannableStringBuilder out,String s){
         int start=out.length();out.append(s);
