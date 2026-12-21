@@ -143,7 +143,7 @@
     <string name="general_tip">ログイン、プライバシー、キャッシュ</string>
     <string name="unbound">未割当</string>
     <string name="switch_view">視点変更</string>
-    <string name="centre_view">視点の上下を戻す</string>
+    <string name="centre_view">カメラを背後に戻す</string>
     <string name="auto_fps">無制限</string>
     <string name="whisper_mode">ささやき</string>
     <string name="normal_mode">通常</string>

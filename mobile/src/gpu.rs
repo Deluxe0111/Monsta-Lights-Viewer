@@ -10,27 +10,38 @@ use uuid::Uuid;
 
 #[derive(Clone,Copy)]
 struct Travel {
-    from:Vec3, to:Vec3, facing:Quat, target:Quat, start:Instant, seconds:f32,
+    velocity:Vec3, from:Vec3, to:Vec3, facing:Quat, target:Quat, start:Instant, seconds:f32,
 }
 impl Travel {
     fn new(p:Vec3,q:Quat,now:Instant)->Self{
-        Self{from:p,to:p,facing:q,target:q,start:now,seconds:0.}
+        Self{velocity:Vec3::ZERO,from:p,to:p,facing:q,target:q,start:now,seconds:0.}
     }
     fn sample(&self,now:Instant)->(Vec3,Quat){
         let dt=now.saturating_duration_since(self.start).as_secs_f32();
-        if dt>=self.seconds {return (self.to,self.target)}
+        // Coast briefly through packet jitter, then settle at the last confirmed fix.
+        let coast=dt.min(0.18)*(1.-((dt-0.20)/0.32).clamp(0.,1.));
+        let predicted=self.to+self.velocity*coast;
+        if dt>=self.seconds {return (predicted,self.target)}
         let t=dt/self.seconds;
-        (self.from.lerp(self.to,t),self.facing.slerp(self.target,t))
+        (predicted+(self.from-self.to)*(1.-t),self.facing.slerp(self.target,t))
     }
     fn update(&mut self,p:Vec3,q:Quat,now:Instant){
         if self.to==p && self.target==q {return}
+        self.packet(p,q,Vec3::ZERO,now);
+    }
+    fn packet(&mut self,p:Vec3,q:Quat,v:Vec3,now:Instant){
+        if !p.is_finite() || !q.is_finite() || q.length_squared()<0.5 {return}
+        let q=q.normalize();
+        let velocity=if v.is_finite() && v.length_squared()>0.0025 {v.clamp_length_max(10.)}else{Vec3::ZERO};
+        if p==self.to && q==self.target && velocity==Vec3::ZERO && self.velocity==velocity{return}
         let (old,r)=self.sample(now);
         if old.distance_squared(p)>16. {
             *self=Self::new(p,q,now);
             return
         }
         let dt=now.saturating_duration_since(self.start).as_secs_f32();
-        *self=Self{from:old,to:p,facing:r,target:q,start:now,seconds:dt.clamp(0.05,0.22)};
+        let seconds=if velocity!=Vec3::ZERO {0.10} else {dt.clamp(0.065,0.16)};
+        *self=Self{velocity,from:old,to:p,facing:r,target:q,start:now,seconds};
     }
 }
 
@@ -114,6 +125,22 @@ pub(crate) fn upload_skin(scene:&crate::world::Batch,matrices:&[glam::Mat4],scra
     if !scratch.is_empty(){upload(start,scratch);}
 }
 
+// Avoid queuing another full scenery upload for a pose or camera change.
+// Emit contiguous runs only. The caller invalidates reused CPU-skinned ranges.
+fn changed_blocks(old:&[u8],new:&[u8],mut write:impl FnMut(usize,&[u8])){
+    const BLOCK:usize=256*1024;
+    let mut start=None;
+    for (i,bytes) in new.chunks(BLOCK).enumerate(){
+        let offset=i*BLOCK;
+        if old.get(offset..offset+bytes.len())!=Some(bytes){
+            start.get_or_insert(offset);
+        }else if let Some(first)=start.take(){
+            write(first,&new[first..offset]);
+        }
+    }
+    if let Some(first)=start {write(first,&new[first..]);}
+}
+
 impl Gpu {
     pub async fn new(window: Arc<Window>) -> Result<Self, Box<dyn std::error::Error>> {
         let instance = w::Instance::new(&w::InstanceDescriptor {
@@ -159,10 +186,15 @@ impl Gpu {
         }
         let now=Instant::now();
         let mut tracks=std::mem::take(&mut self.travel);
-        self.replace(&scene.points);
+        let previous=self.cpu_scene.take();
+        // CPU skinning writes the posed ranges again before the first draw.
+        // If the range layout changed, the old GPU bytes are no longer comparable.
+        let old=previous.as_ref().filter(|s|s.skin_ranges==scene.skin_ranges)
+            .map_or(&[][..],|s|bytemuck::cast_slice(&s.points));
+        self.replace_from(&scene.points,old);
         for &(id,p,q) in &scene.roots {
             let mut t=tracks.remove(&id).unwrap_or_else(||Travel::new(p,q,now));
-            if !id.is_nil(){t.update(p,q,now);}
+            if !id.is_nil() && (t.to.distance_squared(p)>0.000001 || t.target.dot(q).abs()<0.99999){t.update(p,q,now);}
             self.travel.insert(id,t);
         }
         self.motion=scene.motion.clone();
@@ -174,17 +206,22 @@ impl Gpu {
         }
         self.queue.write_buffer(&self.instances,0,transforms);
         let data: &[u8] = bytemuck::cast_slice(&scene.indices);
-        if self.indices.as_ref().is_none_or(|b| b.size() < data.len() as u64) {
+        let resized=self.indices.as_ref().is_none_or(|b| b.size()<data.len() as u64);
+        if resized {
             self.indices = Some(self.device.create_buffer(&w::BufferDescriptor {
                 label: Some("Region triangles"), size: (data.len() as u64).next_power_of_two(),
                 usage: w::BufferUsages::INDEX | w::BufferUsages::COPY_DST, mapped_at_creation:false,
             }));
         }
-        if let Some(b) = &self.indices { self.queue.write_buffer(b,0,data); }
+        if let Some(b) = &self.indices {
+            let old=previous.as_ref().filter(|_|!resized).map_or(&[][..],|s|bytemuck::cast_slice(&s.indices));
+            changed_blocks(old,data,|offset,bytes|self.queue.write_buffer(b,offset as u64,bytes));
+        }
         self.cpu_scene=Some(scene);
     }
 
-    pub fn replace(&mut self, data: &[Vertex]) {
+    pub fn replace(&mut self, data: &[Vertex]) {self.replace_from(data,&[]);}
+    fn replace_from(&mut self,data:&[Vertex],mut old:&[u8]) {
         self.travel.clear();
         self.cpu_scene=None;
         self.last_pose=None;
@@ -194,12 +231,13 @@ impl Gpu {
         if data.is_empty() { return; }
         let bytes = bytemuck::cast_slice(data);
         if self.vertices.size() < bytes.len() as u64 {
+            old=&[];
             self.vertices = self.device.create_buffer(&w::BufferDescriptor {
                 label: Some("Live region"), size: (bytes.len() as u64).next_power_of_two(),
                 usage: w::BufferUsages::VERTEX | w::BufferUsages::COPY_DST, mapped_at_creation: false,
             });
         }
-        self.queue.write_buffer(&self.vertices, 0, bytes);
+        changed_blocks(old,bytes,|offset,part|self.queue.write_buffer(&self.vertices,offset as u64,part));
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -217,8 +255,14 @@ impl Gpu {
         }).create_view(&Default::default()));
     }
 
+    pub fn steps(&mut self,steps:std::collections::HashMap<Uuid,(Vec3,Quat,Vec3)>,now:Instant){
+        for (id,(p,q,v)) in steps {
+            if let Some(t)=self.travel.get_mut(&id){t.packet(p,q,v,now);}
+        }
+    }
+
     pub fn travelling(&self)->bool {
-        self.travel.values().any(|v|v.start.elapsed().as_secs_f32()<v.seconds)
+        self.travel.values().any(|v|v.start.elapsed().as_secs_f32()<(if v.velocity!=Vec3::ZERO {0.52}else{v.seconds}))
     }
 
     pub fn draw(&mut self, mut matrix: glam::Mat4, first:bool, origin:Option<Vec3>,yaw:f32) -> Result<(), w::SurfaceError> {
@@ -493,4 +537,31 @@ fn hand_attachment_inherits_rotation_without_squashing(){
     assert_eq!(out[0][0],2.);
     assert_eq!(out[2],item[2]);
     assert_eq!(out[4][3],0.);
+}
+
+#[test]
+fn unchanged_geometry_produces_no_writes(){
+    let mut bytes=vec![1u8;1024*1024];
+    let old=bytes.clone();
+    changed_blocks(&old,&bytes,|_,_|panic!("unchanged scenery uploaded"));
+    bytes[300_000]=9;
+    bytes[600_000]=10;
+    let mut writes=Vec::new();
+    changed_blocks(&old,&bytes,|start,b|writes.push((start,b.len())));
+    assert_eq!(writes,[(262144,524288)]);
+}
+
+#[test]
+fn packet_gap_coasts_then_stops(){
+    use std::time::Duration;
+    let t=Instant::now();
+    let mut track=Travel::new(Vec3::ZERO,Quat::IDENTITY,t);
+    track.packet(Vec3::ZERO,Quat::IDENTITY,Vec3::X*2.,t);
+    let at=|ms|t+Duration::from_millis(ms);
+    assert!((track.sample(at(150)).0.x-0.3).abs()<0.001);
+    track.packet(Vec3::X*0.3,Quat::IDENTITY,Vec3::X*2.,at(150));
+    assert!((track.sample(at(200)).0.x-0.4).abs()<0.001);
+    assert_eq!(track.sample(at(900)).0,Vec3::X*0.3);
+    track.packet(Vec3::X*0.4,Quat::IDENTITY,Vec3::ZERO,at(900));
+    assert_eq!(track.sample(at(1200)).0,Vec3::X*0.4);
 }

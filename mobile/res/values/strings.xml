@@ -143,7 +143,7 @@
     <string name="general_tip">Login, privacy and asset cache</string>
     <string name="unbound">Unassigned</string>
     <string name="switch_view">Change view</string>
-    <string name="centre_view">Reset pitch</string>
+    <string name="centre_view">Recentre camera</string>
     <string name="auto_fps">Unlimited</string>
     <string name="whisper_mode">Whisper</string>
     <string name="normal_mode">Normal</string>

@@ -12,6 +12,7 @@ pub struct State {
     pub generation: u64,
     pub scene: Option<std::sync::Arc<crate::world::Batch>>,
     pub origin:Option<Vec3>,
+    pub steps:HashMap<uuid::Uuid,(Vec3,Quat,Vec3)>,
     pub first: bool,
     pub loaded: usize,
     pub cached: usize,
@@ -20,7 +21,7 @@ pub struct State {
     pub pbr: usize,
     pub total: usize,
     pub avatars: usize,
-    pub input: (Vec2, f32, f32),
+    pub input: (Vec2, f32, f32, f32),
     pub region: String,
 }
 
@@ -38,7 +39,7 @@ pub fn start(req: LoginRequest, restore:bool) {
     s.menu.speech=s.settings.speech;
     s.phase = 1;
     s.first = false;
-    s.origin=None;
+    s.origin=None; s.steps.clear();
     s.loaded = 0;
     s.cached=0;
     s.textures=0;
@@ -71,17 +72,18 @@ pub fn stop() {
     }
 }
 
-fn controls(at: Vec3, (v, yaw, pitch): (Vec2, f32, f32)) -> AgentControls {
+fn controls(at: Vec3, (v, yaw, pitch, facing): (Vec2, f32, f32, f32)) -> AgentControls {
     let mut flags = 0;
     if v.y < -0.12 { flags |= control::AT_POS; }
     if v.y > 0.12 { flags |= control::AT_NEG; }
     if v.x < -0.12 { flags |= control::LEFT_POS; }
     if v.x > 0.12 { flags |= control::LEFT_NEG; }
-    let body = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2 - yaw);
+    let body = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2 - facing);
+    let view = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2-yaw)*Quat::from_rotation_y(-pitch);
     let head = body * Quat::from_rotation_y(-pitch);
     AgentControls {
         camera_center: at + Vec3::Z * 0.65,
-        camera_at: head * Vec3::X, camera_left: head * Vec3::Y, camera_up: head * Vec3::Z,
+        camera_at: view * Vec3::X, camera_left: view * Vec3::Y, camera_up: view * Vec3::Z,
         body_rotation: body, head_rotation: head, control_flags: flags, far: crate::settings::Settings::default().draw as f32,
         ..Default::default()
     }
@@ -111,6 +113,11 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
     let mut world = crate::world::World::default();
     let mut running=None;
     let mut last_yaw = f32::NAN;
+    let mut last_origin=Vec3::ZERO;
+    let mut speed=Vec3::ZERO;
+    let mut steps=HashMap::new();
+    let mut moved=false;
+    let mut last_walk=None::<Instant>;
     let mut bases = HashMap::new();
     let mut image_bases = HashMap::new();
     let mut tick = Instant::now();
@@ -176,7 +183,13 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 }
                 let (input,first,settings,changed) = {
                     let mut s=state();
-                    let changed=s.origin!=Some(origin);
+                    let changed=s.origin!=Some(origin) || !steps.is_empty() || moved;
+                    if moved || s.origin!=Some(origin){
+                        s.steps.insert(uuid::Uuid::nil(),(origin,Quat::IDENTITY,speed));
+                    }
+                    if s.steps.len()+steps.len()>1024 {s.steps.clear();}
+                    s.steps.extend(steps.drain());
+                    moved=false;
                     s.origin=Some(origin);
                     (s.input,s.first,s.settings,changed)
                 };
@@ -194,11 +207,19 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 c.far=settings.draw as f32;
                 c.camera_center=origin+crate::controls::eye_offset(c.camera_at,first,settings);
                 net.set_controls(c);
-                dirty |= world.stream.poll(&net,&mut world.images,&mut world.motions) || input.1 != last_yaw || frame.elapsed() >= Duration::from_secs(2);
+                dirty |= world.stream.poll(&net,&mut world.images,&mut world.motions) || frame.elapsed() >= Duration::from_secs(2);
+                // A change in view does not change geometry on every frame.
+                dirty |= !last_yaw.is_finite() || (input.1-last_yaw).abs()>0.55
+                    || last_origin.distance_squared(origin)>1.44;
+                if last_walk.is_some_and(|t|t.elapsed()>=Duration::from_millis(370)){
+                    last_walk=None;
+                    dirty=true;
+                }
                 if dirty && frame.elapsed() >= Duration::from_millis(125) {
                     let people=crate::menu::nearby(&world,local,origin);
                     let batch = world.build(&net,origin,local,input.1);
                     last_yaw = input.1;
+                    last_origin=origin;
                     let mut s = state();
                     s.menu.people=people;
                     s.menu.location=format!("{:.0} / {:.0} / {:.0}",origin.x,origin.y,origin.z);
@@ -217,7 +238,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 }
             }
         }
-        let Ok((_, event)) = net.events.recv_timeout(Duration::from_millis(15)) else { continue };
+        let Ok((_, event)) = net.events.recv_timeout(Duration::from_millis(8)) else { continue };
         if closing.is_some() {
             if matches!(event, NetEvent::LoggedOut | NetEvent::Disconnected { .. } | NetEvent::LoginFailed { .. }) {
                 return result;
@@ -274,7 +295,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 world.stream.base = bases.get(&handle).cloned();
                 world.images.base = image_bases.get(&handle).cloned();
                 let mut s = state();
-                s.origin=None;
+                s.origin=None; s.steps.clear();
                 s.scene = Some(Default::default());
                 s.generation += 1;
                 crate::bridge::wake();
@@ -287,12 +308,13 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 world.stream.base = bases.get(&handle).cloned();
                 world.images.base = image_bases.get(&handle).cloned();
                 position = Some(p);
+                speed=Vec3::ZERO; steps.clear(); moved=false;
                 let mut s = state();
                 if s.stop { continue; }
                 s.menu.teleport=0;
                 s.phase = 3;
                 s.region = names.get(&handle).cloned().unwrap_or_default();
-                s.origin=None;
+                s.origin=None; s.steps.clear();
                 s.scene = Some(Default::default());
                 s.generation += 1;
                 crate::bridge::wake();
@@ -345,7 +367,11 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
             NetEvent::ObjectUpdates { handle, objects: batch } if Some(handle) == region => {
                 for o in batch {
                     let id = o.local_id;
-                    if Some(o.full_id) == agent { local = Some(id); }
+                    if Some(o.full_id) == agent {
+                        local = Some(id);
+                        speed=if o.parent_id==0 {o.velocity} else {Vec3::ZERO};
+                        moved=true;
+                    }
                     if world.nodes.remove(&id).is_some_and(|prev|prev.id!=o.full_id) { world.overrides.remove(&id); }
                     if world.nodes.len() >= 32768 && !o.is_avatar() { continue; }
                     if let Some(node) = crate::world::Node::from(o) { world.nodes.insert(id,node); }
@@ -356,11 +382,22 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 for u in updates {
                     if !u.position.is_finite() || !u.rotation.is_finite() { continue; }
                     if let Some(item) = world.nodes.get_mut(&u.local_id) {
+                        if item.avatar && item.parent==0 {
+                            if Some(u.local_id)==local {
+                                speed=u.velocity;
+                                moved=true;
+                            }else if steps.len()<512 {
+                                steps.insert(item.id,(u.position,u.rotation,u.velocity));
+                            }
+                            if item.position.distance_squared(u.position)>0.000225 {
+                                if last_walk.is_none() || frame.elapsed()>=Duration::from_millis(300){dirty=true;}
+                                last_walk=Some(Instant::now());
+                            }
+                        }else{dirty=true;}
                         item.position = u.position;
                         item.rotation = u.rotation;
                         if !item.avatar && u.state!=0 {item.point=u.state.rotate_left(4);}
-                        if let Some(te) = u.texture_entry { item.te = Some(te); }
-                        dirty = true;
+                        if let Some(te) = u.texture_entry { item.te = Some(te); dirty=true; }
                     }
                 }
             }
@@ -382,10 +419,14 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
 
 #[test]
 fn forward_right_and_release() {
-    let c = controls(Vec3::ZERO, (Vec2::new(1.,-1.), 0., 0.));
+    let c = controls(Vec3::ZERO, (Vec2::new(1.,-1.), 0., 0., 0.));
     assert_eq!(c.control_flags, control::AT_POS | control::LEFT_NEG);
     assert!((c.camera_at - Vec3::Y).length() < 0.001);
     assert_eq!(controls(Vec3::ZERO, Default::default()).control_flags, 0);
+    let orbit=controls(Vec3::ZERO,(Vec2::ZERO,std::f32::consts::PI,0.,0.));
+    assert_eq!(orbit.body_rotation,c.body_rotation);
+    assert_eq!(orbit.head_rotation,c.head_rotation);
+    assert!((orbit.camera_at+Vec3::Y).length()<0.001);
 }
 
 // Pass only a fixed, localised status to Java. Never display raw server text.

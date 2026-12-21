@@ -6,6 +6,7 @@ pub struct Camera {
     pub first: bool,
     position: Vec2,
     pub yaw: f32,
+    pub facing:f32,
     pitch: f32,
     stick: Option<(u64, Vec2)>,
     look: Option<(u64, Vec2)>,
@@ -17,7 +18,7 @@ pub struct Camera {
 impl Default for Camera {
     fn default() -> Self {
         Self {
-            settings:Default::default(),live: false, first: false, position: Vec2::new(-3.2, -8.6), yaw: 0.355, pitch: 0.19,
+            settings:Default::default(),live: false, first: false, position: Vec2::new(-3.2, -8.6), yaw: 0.355, facing:0.355, pitch: 0.19,
             stick: None, look: None, motion: Vec2::ZERO, pad: Vec2::ZERO, turn: Vec2::ZERO,
         }
     }
@@ -27,11 +28,33 @@ impl Camera {
     pub fn set_live(&mut self, live: bool) {
         self.cancel();
         self.live = live;
+        self.facing=self.yaw;
         self.first = false;
         self.pitch = if live { -0.18 } else { 0.19 };
     }
 
-    pub fn reset_pitch(&mut self) { self.pitch=if self.first {0.} else if self.live {-0.18} else {0.19}; }
+    pub fn set_first(&mut self,first:bool){
+        if self.first==first{return}
+        self.first=first;
+        self.recentre();
+    }
+
+    fn steering(&mut self,dt:f32)->Vec2{
+        let axes=self.axes();
+        if self.first {self.facing=self.yaw;return axes}
+        if axes.length_squared()<=0.12*0.12 {return Vec2::ZERO}
+        let target=self.yaw+axes.x.atan2(-axes.y);
+        let delta=target-self.facing;
+        let limit=dt.clamp(0.,0.05)*12.;
+        self.facing+=delta.sin().atan2(delta.cos()).clamp(-limit,limit);
+        // Keep movement camera-relative even while the body turns.
+        let angle=target-self.facing;
+        Vec2::new(angle.sin(),-angle.cos())*axes.length()
+    }
+
+    pub fn recentre(&mut self) {
+        if self.live {self.yaw=self.facing;}
+        self.pitch=if self.first {0.} else if self.live {-0.18} else {0.19}; }
 
     pub fn down(&mut self, id: u64, point: Vec2, left: bool) {
         let slot = if left != (self.settings.swap_touch!=0) { &mut self.stick } else { &mut self.look };
@@ -99,8 +122,9 @@ impl Camera {
         let forward = Vec2::new(s, c);
         let velocity = Vec2::new(c, -s) * self.axes().x - forward * self.axes().y;
         if self.live {
+            let axes=self.steering(seconds);
             let mut s = crate::session::state();
-            s.input = (self.axes(), self.yaw, self.pitch);
+            s.input = (axes, self.yaw, self.pitch,self.facing);
             s.first = self.first;
         } else {
             self.position = (self.position + velocity * seconds.min(0.1) * 4.).clamp_length_max(11.3);
@@ -187,4 +211,27 @@ fn shoulder_only_moves_third_person(){
     let settings=crate::settings::Settings{shoulder:50,..Default::default()};
     assert_eq!(eye_offset(Vec3::Y,false,settings).x,0.5);
     assert_eq!(eye_offset(Vec3::Y,true,settings).x,0.);
+}
+
+#[test]
+fn orbit_does_not_turn_the_wearer(){
+    let mut c=Camera::default();
+    c.live=true;
+    let original=c.facing;
+    c.down(4,Vec2::ZERO,false);
+    c.drag(4,Vec2::X);
+    c.up(4);
+    assert_eq!(c.steering(0.02),Vec2::ZERO);
+    assert_eq!(c.facing,original);
+    assert!((c.yaw-original).abs()>2.);
+    c.recentre();
+    assert_eq!(c.yaw,c.facing);
+    c.yaw+=std::f32::consts::FRAC_PI_2;
+    c.sticks(-Vec2::Y,Vec2::ZERO);
+    for _ in 0..20 { c.steering(0.016); }
+    assert!((c.facing-c.yaw).abs()<0.001);
+    c.set_first(true);
+    c.yaw+=0.4;
+    assert_eq!(c.steering(0.016),-Vec2::Y);
+    assert_eq!(c.facing,c.yaw);
 }

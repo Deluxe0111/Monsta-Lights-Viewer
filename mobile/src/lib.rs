@@ -105,12 +105,13 @@ impl ApplicationHandler for Preview {
                 window.request_redraw();
             }
             WindowEvent::RedrawRequested if size.width > 0 && size.height > 0 => {
-                let state = session::state();
+                let mut state = session::state();
                 let now=Instant::now();
                 self.deadline=self.presented.and_then(|prev|state.settings.next_frame(prev,now));
                 if self.deadline.is_some(){ return; }
                 self.presented=Some(now);
                 let origin=state.origin;
+                let steps=std::mem::take(&mut state.steps);
                 self.camera.settings=state.settings;
                 if state.generation != self.revision {
                     self.revision = state.generation;
@@ -123,9 +124,10 @@ impl ApplicationHandler for Preview {
                     else { gpu.replace(&scene::plaza()); }
                 } else { drop(state); }
                 let now = Instant::now();
+                gpu.steps(steps,now);
                 let dt = self.last.replace(now).map_or(0., |t| (now - t).as_secs_f32());
                 let vp = self.camera.advance(dt, size.width as f32 / size.height as f32);
-                match gpu.draw(vp, self.camera.first,origin,self.camera.yaw) {
+                match gpu.draw(vp, self.camera.first,origin,self.camera.facing) {
                     Ok(()) if self.camera.moving() || gpu.motion.moving() || gpu.travelling() => window.request_redraw(),
                     Ok(()) => self.last = None,
                     Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {

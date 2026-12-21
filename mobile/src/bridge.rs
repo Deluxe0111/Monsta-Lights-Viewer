@@ -24,8 +24,8 @@ pub fn apply(camera: &mut Camera) {
             1 => camera.drag(id as u64, Vec2::new(x,y)),
             2 => camera.up(id as u64),
             3 => camera.sticks(Vec2::new(x,y), Vec2::new(z,w)),
-            6 => camera.reset_pitch(),
-            5 if camera.live => camera.first = id != 0,
+            6 => camera.recentre(),
+            5 if camera.live => camera.set_first(id != 0),
             _ => camera.cancel(),
         }
     }

@@ -143,7 +143,7 @@
     <string name="general_tip">Connexion, confidentialité et cache</string>
     <string name="unbound">Non attribué</string>
     <string name="switch_view">Changer de vue</string>
-    <string name="centre_view">Réinitialiser la pente</string>
+    <string name="centre_view">Recentrer la caméra</string>
     <string name="auto_fps">Illimité</string>
     <string name="whisper_mode">Murmurer</string>
     <string name="normal_mode">Normal</string>
