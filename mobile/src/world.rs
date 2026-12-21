@@ -49,6 +49,13 @@ pub type Draw = (std::ops::Range<u32>,std::ops::Range<u32>,bool);
 // Body indices and prim cache indices can coincide in the same batch.
 // CPU-deformed geometry belongs to one palette, even for identical outfits.
 type Key = (bool,bool,Uuid,usize,usize,usize,Option<usize>);
+pub type FaceKey=(Uuid,usize,usize);
+#[derive(Default)]
+pub struct Block {
+    pub points:Vec<Vertex>,
+    pub indices:Vec<u32>,
+}
+
 pub type SkinRange=(std::ops::Range<usize>,std::ops::Range<usize>);
 
 #[derive(Default)]
@@ -65,6 +72,8 @@ pub struct Batch {
     pub indices: Vec<u32>,
     pub instances: Vec<Instance>,
     pub draws: Vec<Draw>,
+    pub scenery:HashMap<FaceKey,Arc<Block>>,
+    pub static_draws:Vec<(FaceKey,std::ops::Range<u32>)>,
     groups: HashMap<Key,(std::ops::Range<u32>,Vec<Instance>)>,
     work:usize,
     pub loaded: usize,
@@ -164,21 +173,33 @@ impl Batch {
             let group=self.groups.entry(key).or_insert_with(|| {
                 budget.0-=f.points.len();
                 budget.1-=f.indices.len();
-                let base=self.points.len() as u32;
-                let start=self.indices.len() as u32;
-                for (j,p) in f.points.iter().enumerate() {
-                    let [u,v]=f.uvs.get(j).copied().unwrap_or_default();
-                    let [joints,weights]=f.skin.get(j).copied().unwrap_or_default();
-                    self.points.push(Vertex {position:*p,colour:f.normals.get(j).copied().unwrap_or([0.,0.,1.]),
-                        uv:[u,v],joints,weights});
-                }
-                if cpu && !f.skin.is_empty() {
-                    self.skin_ranges.push((base as usize..self.points.len(),base_palette..base_palette+model.bind.len()));
-                }
-                for tri in f.indices.chunks_exact(3) {
-                    if tri.iter().all(|i| (*i as usize)<f.points.len()) {
-                        self.indices.extend(tri.iter().map(|i| base+u32::from(*i)));
+                let pack=|points:&mut Vec<Vertex>,indices:&mut Vec<u32>| {
+                    let base=points.len() as u32;
+                    for (j,p) in f.points.iter().enumerate() {
+                        let [u,v]=f.uvs.get(j).copied().unwrap_or_default();
+                        let [joints,weights]=f.skin.get(j).copied().unwrap_or_default();
+                        points.push(Vertex {position:*p,colour:f.normals.get(j).copied().unwrap_or([0.,0.,1.]),
+                            uv:[u,v],joints,weights});
                     }
+                    for tri in f.indices.chunks_exact(3) {
+                        if tri.iter().all(|i| (*i as usize)<f.points.len()) {
+                            indices.extend(tri.iter().map(|i| base+u32::from(*i)));
+                        }
+                    }
+                };
+                if look.actor.is_none() && !look.body && look.node.is_some() {
+                    let block=self.scenery.entry((key.2,key.3,i)).or_insert_with(|| {
+                        let mut block=Block {points:Vec::with_capacity(f.points.len()),indices:Vec::with_capacity(f.indices.len())};
+                        pack(&mut block.points,&mut block.indices);
+                        Arc::new(block)
+                    });
+                    return (0..block.indices.len() as u32,Vec::new());
+                }
+                let base=self.points.len();
+                let start=self.indices.len() as u32;
+                pack(&mut self.points,&mut self.indices);
+                if cpu && !f.skin.is_empty() {
+                    self.skin_ranges.push((base..self.points.len(),base_palette..base_palette+model.bind.len()));
                 }
                 (start..self.indices.len() as u32,Vec::new())
             });
@@ -195,13 +216,19 @@ impl Batch {
         // Instance zero is reserved for the offline plaza.
         self.instances.push(Default::default());
         let mut groups:Vec<_>=self.groups.drain().collect();
-        groups.sort_unstable_by_key(|(k,g)|(k.6.is_none(),g.0.start));
-        for ((own,_,_,_,_,_,actor),(indices,items)) in groups {
+        groups.sort_unstable_by_key(|(k,g)|(k.6.is_none(),g.0.start,*k));
+        for ((own,body,asset,level,face,_,actor),(indices,items)) in groups {
             if items.is_empty() { continue; }
             let start=self.instances.len() as u32;
             if let Some(a)=actor {self.wearers.resize(self.wearers.len()+items.len(),a);}
             self.instances.extend(items);
-            self.draws.push((indices,start..self.instances.len() as u32,own));
+            let instances=start..self.instances.len() as u32;
+            let key=(asset,level,face);
+            if actor.is_none() && !body && self.scenery.contains_key(&key) {
+                self.static_draws.push((key,instances));
+            } else {
+                self.draws.push((indices,instances,own));
+            }
         }
     }
 }
@@ -215,6 +242,9 @@ pub struct World {
     pub images: Images,
     pub appearances: HashMap<Uuid,Arc<TextureEntry>>,
     pub overrides: HashMap<u32,HashMap<u8,PbrOverride>>,
+    prim_offset:usize,
+    residents:HashMap<u32,(Uuid,(Uuid,usize))>,
+    scenery:HashMap<FaceKey,Arc<Block>>,
     prims: Vec<(VolumeParams,u8,Model)>,
 }
 
@@ -222,6 +252,8 @@ impl World {
     pub fn clear(&mut self,net:&NetClient) {
         self.motions.clear(net);
         self.nodes.clear();
+        self.residents.clear();
+        self.scenery.clear();
         self.stream.clear(net);
         self.images.clear(net);
         self.appearances.clear();
@@ -229,7 +261,8 @@ impl World {
     }
 
     pub fn build(&mut self,net:&NetClient,origin:Vec3,local:Option<u32>,yaw:f32) -> Batch {
-        let mut out = Batch{cpu_skin:self.settings.cpu_skin!=0,..Default::default()};
+        let mut previous=std::mem::take(&mut self.residents);
+        let mut out = Batch{scenery:std::mem::take(&mut self.scenery),cpu_skin:self.settings.cpu_skin!=0,..Default::default()};
         let near=self.settings.near as f32;
         self.stream.begin_view();
         let body = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2-yaw);
@@ -241,6 +274,13 @@ impl World {
             let distance = (owner.map_or(pose.p,|(_,p)|p.p)-origin).length_squared();
             let extent=n.size.abs().max_element().clamp(0.25,64.);
             let radius=if owner.is_some() {2.} else {extent*0.87};
+            // Only already admitted objects can stay in the outer band.
+            // Always re-resolve links and honour simulator removals and ID reuse.
+            if owner.is_none() && distance<=(2.*self.settings.draw as f32+radius).powi(2)
+                && let Some((uuid,geo))=previous.remove(&id)
+                && uuid==n.id && geo.0==n.volume.sculpt.map_or(Uuid::nil(),|s|s.texture) {
+                self.residents.insert(id,(uuid,geo));
+            }
             if !distance.is_finite() || distance>(self.settings.draw as f32+radius).powi(2) { continue; }
             if !own && owner.is_some() && distance>(self.settings.avatar_range.min(self.settings.draw) as f32).powi(2) {continue;}
             if !n.avatar && let Some((a,_))=owner {
@@ -331,7 +371,10 @@ impl World {
                 }
                     out.draw(net,&mut self.images,m,pose,n.size,&look,budget)
                 };
-                if drawn { out.loaded+=1; }
+                if drawn {
+                    out.loaded+=1;
+                    if owner.is_none(){self.residents.insert(id,(n.id,look.geometry));}
+                }
             } else {
                 let index = if let Some(i) = self.prims.iter().position(|(v,l,_)| *l==lod && *v==n.volume) { i }
                 else {
@@ -344,12 +387,29 @@ impl World {
                     let Some((p,index))=out.attach(&self.nodes,id,a,actor) else{continue};
                     pose=p;look.palette=-(index as f32);
                 }
-                look.geometry.1=index+1;
-                out.draw(net,&mut self.images,&self.prims[index].2,pose,n.size,&look,budget);
+                look.geometry.1=self.prim_offset+index+1;
+                if out.draw(net,&mut self.images,&self.prims[index].2,pose,n.size,&look,budget) && owner.is_none(){
+                    self.residents.insert(id,(n.id,look.geometry));
+                }
             }
         }
-        self.prims.drain(..self.prims.len().saturating_sub(1536));
+        let drop_count=self.prims.len().saturating_sub(1536);
+        self.prim_offset+=drop_count;
+        self.prims.drain(..drop_count);
         out.finish();
+        let active:std::collections::HashSet<_>=out.static_draws.iter().map(|(k,_)|*k).collect();
+        let retained:std::collections::HashSet<_>=self.residents.values().map(|v|v.1).collect();
+        // Visible geometry has its own budget. Never let hidden faces displace it.
+        let mut spare=24*1024*1024usize;
+        out.scenery.retain(|key,block|{
+            if active.contains(key) {return true}
+            let bytes=block.points.capacity()*std::mem::size_of::<Vertex>()+block.indices.capacity()*4;
+            if !retained.contains(&(key.0,key.1)) || bytes>spare {return false}
+            spare-=bytes;
+            true
+        });
+        self.scenery=out.scenery.clone();
+        self.stream.resident=retained.into_iter().filter(|k|!k.0.is_nil()).map(|k|(k.0,k.1 as u8)).collect();
         out
     }
 }
@@ -360,6 +420,29 @@ mod tests {
     fn node(parent:u32,position:Vec3) -> Node {
         Node {name:String::new(),parent,position,rotation:Quat::IDENTITY,avatar:false,size:Vec3::ONE,
             volume:aurora_prim::RawShape::default().to_params(),point:0,item:None,te:None,id:Uuid::nil(),materials:Vec::new()}
+    }
+    #[test]
+    fn scenery_returns_without_repacking_and_expires() {
+        let net=NetClient::new_mobile().unwrap();
+        let mut w=World::default();
+        w.settings.draw=64;
+        let mut n=node(0,Vec3::Y*60.);
+        n.volume=aurora_prim::RawShape {path_curve:0x10,profile_curve:0,
+            path_scale_x:100,path_scale_y:100,..Default::default()}.to_params();
+        w.nodes.insert(1,n);
+        let view=|w:&mut World,y:f32|w.build(&net,Vec3::Y*y,None,0.);
+        assert!(view(&mut w,-20.).scenery.is_empty());
+        let first=view(&mut w,0.);
+        let key=first.static_draws[0].0;
+        let hidden=view(&mut w,-60.);
+        assert!(hidden.static_draws.is_empty());
+        assert!(Arc::ptr_eq(&first.scenery[&key],&hidden.scenery[&key]));
+        let back=view(&mut w,0.);
+        assert!(Arc::ptr_eq(&first.scenery[&key],&back.scenery[&key]));
+        assert!(view(&mut w,-75.).scenery.is_empty());
+        assert!(!view(&mut w,0.).scenery.is_empty());
+        w.nodes.remove(&1);
+        assert!(view(&mut w,0.).scenery.is_empty());
     }
     #[test]
     fn detail_protects_nearby_clothes_and_room() {
@@ -407,7 +490,7 @@ mod tests {
             assert!(points.iter().all(|v|Vec3::from_array(v.position).length()<2.));
         });
         assert!(result.draws.iter().any(|d|d.2));
-        assert!(result.draws.iter().any(|d|!d.2 && d.1.len()==2));
+        assert!(result.static_draws.iter().any(|d|d.1.len()==2));
         for (_,range,_) in &result.draws {
             let actors=range.clone().filter(|i|result.instances[*i as usize][4][3]>0.).count();
             assert!(actors==0 || actors==range.len(),"body geometry mixed with scenery");

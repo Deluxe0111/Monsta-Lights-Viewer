@@ -20,6 +20,7 @@ pub struct Stream {
     waiting: HashMap<u64,(Key,Stage)>,
     retry: HashMap<Key,Instant>,
     cache: HashMap<Key,(Model,u64)>,
+    pub resident:std::collections::HashSet<Key>,
     near:std::collections::HashSet<Key>,
     bytes: usize,
     clock: u64,
@@ -169,7 +170,7 @@ impl Stream {
         while self.bytes+size > LIMIT || self.cache.len() >= 4096 {
             // A late distant response cannot displace a nearby high-detail mesh.
             let Some(old)=self.cache.iter().filter(|(key,_)|!self.near.contains(*key))
-                .min_by_key(|(_,v)|v.1).map(|(k,_)|*k) else { return false };
+                .min_by_key(|(k,v)|(self.resident.contains(*k),v.1)).map(|(k,_)|*k) else { return false };
             if let Some((m,_)) = self.cache.remove(&old) { self.bytes -= m.bytes(); }
         }
         self.bytes += size;

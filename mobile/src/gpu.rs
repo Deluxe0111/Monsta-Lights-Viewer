@@ -61,7 +61,75 @@ fn place(mut item:crate::world::Instance,root:(Vec3,Quat),joint:Option<(Mat4,Vec
     item
 }
 
+use crate::world::{FaceKey,Block,Batch};
+
+struct Slot {
+    block:std::sync::Weak<Block>,
+    base:i32,
+    indices:std::ops::Range<u32>,
+}
+
+// Keep rigid vertices independent of animated buffers and distance-sorted instances.
+// Append newly admitted faces. Compact only when the unused tail runs out.
+#[derive(Default)]
+struct Scenery {
+    buffers:Option<(w::Buffer,w::Buffer)>,
+    slots:std::collections::HashMap<FaceKey,Slot>,
+    vertices:u32,
+    indices:u32,
+}
+
+impl Scenery {
+    fn sync(&mut self,device:&w::Device,queue:&w::Queue,scene:&Batch) {
+        if scene.scenery.is_empty() { *self=Self::default(); return }
+        self.slots.retain(|key,slot|scene.scenery.get(key)
+            .is_some_and(|b|slot.block.ptr_eq(&Arc::downgrade(b))));
+        let stride=std::mem::size_of::<Vertex>() as u64;
+        let (mut v,mut i)=(self.vertices as u64,self.indices as u64);
+        for (key,_) in &scene.static_draws {
+            if !self.slots.contains_key(key) {
+                let b=&scene.scenery[key];
+                v+=b.points.len() as u64;
+                i+=b.indices.len() as u64;
+            }
+        }
+        if scene.static_draws.is_empty(){return}
+        if self.buffers.as_ref().is_none_or(|(vb,ib)|vb.size()<v*stride || ib.size()<i*4) {
+            let (mut nv,mut ni)=(0u64,0u64);
+            for (key,_) in &scene.static_draws {
+                let b=&scene.scenery[key];
+                nv+=b.points.len() as u64;
+                ni+=b.indices.len() as u64;
+            }
+            let make=|label,size:u64,usage|device.create_buffer(&w::BufferDescriptor{
+                label:Some(label),size,usage:usage|w::BufferUsages::COPY_DST,mapped_at_creation:false,
+            });
+            let capacity=|needed:u64,old:u64|old.max((needed+needed/3+4095)&!4095);
+            let (old_v,old_i)=self.buffers.as_ref().map_or((0,0),|(a,b)|(a.size(),b.size()));
+            self.buffers=Some((
+                make("Scenery vertices",capacity(nv*stride,old_v),w::BufferUsages::VERTEX),
+                make("Scenery triangles",capacity(ni*4,old_i),w::BufferUsages::INDEX),
+            ));
+            self.slots.clear();
+            self.vertices=0;
+            self.indices=0;
+        }
+        let (vb,ib)=self.buffers.as_ref().unwrap();
+        for (key,_) in &scene.static_draws {
+            if self.slots.contains_key(key){continue}
+            let block=&scene.scenery[key];
+            let end=self.indices+block.indices.len() as u32;
+            queue.write_buffer(vb,self.vertices as u64*stride,bytemuck::cast_slice(&block.points));
+            queue.write_buffer(ib,self.indices as u64*4,bytemuck::cast_slice(&block.indices));
+            self.slots.insert(*key,Slot{block:Arc::downgrade(block),base:self.vertices as i32,indices:self.indices..end});
+            self.vertices+=block.points.len() as u32;
+            self.indices=end;
+        }
+    }
+}
+
 pub struct Gpu {
+    scenery:Scenery,
     travel:std::collections::HashMap<Uuid,Travel>,
     posed:Vec<Mat4>,
     worn:Vec<crate::world::Instance>,
@@ -163,7 +231,7 @@ impl Gpu {
             label: Some("Plaza"), contents: bytemuck::cast_slice(&mesh), usage: w::BufferUsages::VERTEX | w::BufferUsages::COPY_DST,
         });
         let instances=instance_buffer(&device,1);
-        Ok(Self { travel:Default::default(),posed:Vec::new(),worn:Vec::new(),instances,cpu_scene:None,scratch:Vec::new(),last_pose:None,was_moving:false,
+        Ok(Self { scenery:Scenery::default(),travel:Default::default(),posed:Vec::new(),worn:Vec::new(),instances,cpu_scene:None,scratch:Vec::new(),last_pose:None,was_moving:false,
             surface, device, queue, config, depth: None, pipeline, camera, bones, motion:Default::default(),
             group, textures, uploaded:vec![std::sync::Weak::new();LAYERS], vertices, indices: None, indexed: None, count: mesh.len() as u32,
         })
@@ -199,12 +267,14 @@ impl Gpu {
         }
         self.motion=scene.motion.clone();
         self.indexed = Some(scene.draws.clone());
-        if scene.indices.is_empty() { return; }
+        self.scenery.sync(&self.device,&self.queue,&scene);
+        if scene.indices.is_empty() && scene.static_draws.is_empty() { return; }
         let transforms:&[u8]=bytemuck::cast_slice(&scene.instances);
         if self.instances.size()<transforms.len() as u64 {
             self.instances=instance_buffer(&self.device,scene.instances.len().next_power_of_two());
         }
         self.queue.write_buffer(&self.instances,0,transforms);
+        if scene.indices.is_empty() {self.cpu_scene=Some(scene);return}
         let data: &[u8] = bytemuck::cast_slice(&scene.indices);
         let resized=self.indices.as_ref().is_none_or(|b| b.size()<data.len() as u64);
         if resized {
@@ -220,7 +290,7 @@ impl Gpu {
         self.cpu_scene=Some(scene);
     }
 
-    pub fn replace(&mut self, data: &[Vertex]) {self.replace_from(data,&[]);}
+    pub fn replace(&mut self, data: &[Vertex]) {self.scenery=Scenery::default();self.replace_from(data,&[]);}
     fn replace_from(&mut self,data:&[Vertex],mut old:&[u8]) {
         self.travel.clear();
         self.cpu_scene=None;
@@ -339,6 +409,14 @@ impl Gpu {
                         if !(first && *own) { pass.draw_indexed(indices.clone(),0,instances.clone()); }
                     }
                 }
+                if let (Some(scene),Some((vb,ib)))=(&self.cpu_scene,&self.scenery.buffers) {
+                    pass.set_vertex_buffer(0,vb.slice(..));
+                    pass.set_index_buffer(ib.slice(..),w::IndexFormat::Uint32);
+                    for (key,instances) in &scene.static_draws {
+                        let slot=&self.scenery.slots[key];
+                        pass.draw_indexed(slot.indices.clone(),slot.base,instances.clone());
+                    }
+                }
             } else { pass.draw(0..self.count, 0..1); }
         }
         self.queue.submit([encoder.finish()]);
@@ -450,6 +528,23 @@ fn textured_triangle_readback() {
     let vertices=[[-1.,-1.,0.6],[3.,-1.,0.6],[-1.,3.,0.6]].map(|position| Vertex {
         position,colour:[1.;3],uv:[0.5,0.5],joints:[0;4],weights:[0;4],
     });
+    let mut pool=Scenery::default();
+    let mut snapshot=Batch::default();
+    for face in 0..2 {
+        let key=(Uuid::nil(),1,face);
+        snapshot.scenery.insert(key,Arc::new(Block{points:vertices.to_vec(),indices:vec![0,1,2]}));
+        snapshot.static_draws.push((key,1..2));
+    }
+    pool.sync(&device,&queue,&snapshot);
+    let mut order=std::mem::take(&mut snapshot.static_draws);
+    pool.sync(&device,&queue,&snapshot);
+    order.reverse();
+    snapshot.static_draws=order;
+    pool.sync(&device,&queue,&snapshot);
+    assert_eq!((pool.vertices,pool.indices),(6,6));
+    assert_eq!(pool.slots[&snapshot.static_draws[0].0].base,3);
+    pool.sync(&device,&queue,&Batch::default());
+    assert!(pool.buffers.is_none());
     let mut skinned=vertices.clone();
     for v in &mut skinned {v.joints=[1,3,9,17];v.weights=[64;4];}
     let vertices=[vertices,skinned].concat();
