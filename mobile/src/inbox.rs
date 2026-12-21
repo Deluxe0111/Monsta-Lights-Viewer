@@ -7,15 +7,15 @@ use crate::menu::clean;
 #[derive(Clone,Copy,PartialEq,Debug)]
 enum Status { Ready, Invite, Join, Pending, Failed, Closed }
 struct Thread {
-    id:Uuid, group:bool, name:String, picture:Uuid, lines:VecDeque<String>,
+    id:Uuid, group:bool, name:String, picture:Uuid, lines:VecDeque<(Uuid,String,String)>,
     total:u64, status:Status, since:Instant, profile:bool,
 }
 impl Thread {
     fn key(&self)->String {format!("{}{}",if self.group {'g'}else{'d'},self.id)}
-    fn add(&mut self,name:&str,body:&str){
+    fn add(&mut self,id:Uuid,name:&str,body:&str){
         if body.is_empty(){return;}
         if self.lines.len()>=80 {self.lines.pop_front();}
-        self.lines.push_back(format!("{}\t{}",clean(name),clean(body)));
+        self.lines.push_back((id,clean(name),clean(body)));
         self.total+=1;
     }
     fn state(&self)->u8{
@@ -27,6 +27,7 @@ impl Thread {
 }
 #[derive(Default)]
 pub struct Inbox {
+    pub names:crate::interaction::Names,
     pub me:Uuid,
     groups:HashMap<Uuid,(String,Uuid)>,
     threads:Vec<Thread>,
@@ -53,7 +54,7 @@ impl Inbox {
     }
 
     pub fn tabs(&self)->String {
-        self.threads.iter().map(|t|format!("{}\t{}\t{}\t{}\t{}",t.key(),t.name,t.total,t.state(),
+        self.threads.iter().map(|t|format!("{}\t{}\t{}\t{}\t{}",t.key(),if t.group {t.name.clone()}else{self.names.label(t.id,&t.name)},t.total,t.state(),
             if self.icons.contains_key(&t.picture){t.picture}else{Uuid::nil()}))
             .collect::<Vec<_>>().join("\n")
     }
@@ -66,7 +67,10 @@ impl Inbox {
     pub fn history(&self,index:usize)->String{self.tail(index,80)}
     pub fn tail(&self,index:usize,n:usize)->String{
         self.threads.get(index).map(|t|t.lines.iter().skip(t.lines.len().saturating_sub(n))
-            .map(|x|x.as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default()
+            .map(|(id,name,body)|format!("{}\t{}",self.names.label(*id,name),body)).collect::<Vec<_>>().join("\n")).unwrap_or_default()
+    }
+    pub fn speakers(&self)->impl Iterator<Item=Uuid>+'_ {
+        self.threads.iter().flat_map(|t|t.lines.iter().rev().take(12).map(|x|x.0))
     }
     pub fn next_profile(&mut self)->Option<NetCommand>{
         let t=self.threads.iter_mut().find(|t|!t.profile && t.picture.is_nil())?;
@@ -87,7 +91,7 @@ impl Inbox {
                 queue.push_back(NetCommand::SendImDialog{to:t.id,dialog:17,id:t.id,message:text.into(),bucket:vec![0]});
             } else {
                 queue.push_back(NetCommand::SendIm{to:t.id,message:text.into()});
-                t.add("",text);
+                t.add(Uuid::nil(),"",text);
             }
             return true
         }
@@ -135,12 +139,12 @@ impl Inbox {
                 t.picture=p.insignia;t.name=clean(&p.name);
             },
             NetEvent::InstantMessage(im) if im.dialog==0 && !im.from_group && im.to_agent_id==self.me=>{
-                if let Some(t)=self.find(im.from_agent_id,false,&im.from_name){t.add(&sender(&im.from_name),&im.message);}
+                if let Some(t)=self.find(im.from_agent_id,false,&im.from_name){t.add(im.from_agent_id,&sender(&im.from_name),&im.message);}
             }
             NetEvent::SessionInvite(inv)=>{
                 if let Some(t)=self.find(inv.session,true,&inv.session_name){
                     if t.status!=Status::Ready {t.status=Status::Invite;}
-                    t.add(&sender(&inv.from_name),&inv.message);
+                    t.add(inv.from,&sender(&inv.from_name),&inv.message);
                 }
             }
             NetEvent::InstantMessage(im) if im.dialog==17=>{
@@ -148,7 +152,7 @@ impl Inbox {
                 if let Some(t)=self.find(im.session_id,true,""){
                     t.status=Status::Ready;
                     let by=if mine{String::new()}else{sender(&im.from_name)};
-                    t.add(&by,&im.message);
+                    t.add(if mine{Uuid::nil()}else{im.from_agent_id},&by,&im.message);
                 }
             }
             NetEvent::SessionStarted{temp_session,session,success,..}=>{

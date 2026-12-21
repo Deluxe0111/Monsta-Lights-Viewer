@@ -346,6 +346,7 @@ final class MenuPanel extends LinearLayout {
         switch(key){
             case FPS:return value==0?str(R.string.auto_fps):new int[]{0,15,30,45,60,90,120}[value]+" FPS";
             case DISK:return (value*256)+" MiB";
+            case NAMES:return c.getResources().getStringArray(R.array.name_modes)[value];
             case SPEECH:return speechLabel(value);
             case BIND_X:case BIND_Y:case BIND_L1:case BIND_R1:
                 return str(new int[]{R.string.unbound,R.string.switch_view,R.string.near_chat,

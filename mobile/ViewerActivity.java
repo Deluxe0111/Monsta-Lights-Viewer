@@ -35,6 +35,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     static native String panel(int page);
     static native boolean command(int kind,String value);
     static native byte[] portrait(String id);
+    WorldOverlay hud;
     View world;
     ChatDock dock;
     boolean hasLower(){return lower!=null && lower.isShowing();}
@@ -262,7 +263,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     };
 
     private boolean busy() { return phase >= 1 && phase <= 4; }
-    private static void reset() { input(4,0,0,0,0,0); }
+    static void reset() { input(4,0,0,0,0,0); }
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -272,6 +273,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         // A separate window keeps Android controls above NativeActivity's Vulkan surface.
         overlay = new Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen) {
             @Override public void onBackPressed(){
+                if(hud!=null && hud.closeWheel())return;
                 if(menu!=null && lower==null){menu.back();return;}
                 if(lower!=null && menu.back())return;
                 super.onBackPressed();
@@ -297,7 +299,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
             }
             @Override public void onWindowFocusChanged(boolean focus) {
                 super.onWindowFocusChanged(focus);
-                if (!focus) reset();
+                if (!focus) {reset();if(hud!=null)hud.cancelHold();}
             }
         };
         overlay.setOnCancelListener(d -> { logout(); finish(); });
@@ -307,9 +309,11 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         FrameLayout layout = new FrameLayout(this);
         root=layout;
+        hud=new WorldOverlay(this);
         world = new View(this);
         world.setOnTouchListener((v,e) -> {
             int a = e.getActionMasked();
+            if(hud.gesture(e))return true;
             if (a == MotionEvent.ACTION_CANCEL) { reset(); return true; }
             int kind = a == MotionEvent.ACTION_MOVE ? 1 :
                 (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_POINTER_DOWN ? 0 : 2);
@@ -322,6 +326,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
             return true;
         });
         layout.addView(world);
+        layout.addView(hud,new FrameLayout.LayoutParams(-1,-1));
         dock=new ChatDock(this);
         layout.addView(dock,new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START));
         bar = new LinearLayout(this);
@@ -420,6 +425,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     @Override protected void onResume() {
         super.onResume();
         active=true;
+        hud.start();
         command(10,getCacheDir().getAbsolutePath());
         options.apply();
         displays.registerDisplayListener(this,main);
@@ -430,6 +436,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     }
     @Override protected void onPause() {
         active=false;
+        hud.stop();
         displays.unregisterDisplayListener(this);
         detach();
         main.removeCallbacks(refresh);

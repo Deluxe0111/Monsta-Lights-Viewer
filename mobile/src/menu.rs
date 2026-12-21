@@ -14,7 +14,8 @@ pub struct Menu {
     pub people:String,
     pub inbox:crate::inbox::Inbox,
     pub location:String,
-    chat:VecDeque<(bool,String)>,
+    pub ui:crate::interaction::Ui,
+    chat:VecDeque<(bool,Uuid,String,String)>,
     pub hide_objects:bool,
     pub speech:i32,
     places:HashMap<Uuid,(String,Uuid)>,
@@ -28,8 +29,8 @@ impl Menu {
     pub fn snapshot(&self,page:i32)->String {
         match page {
             10=>{
-                let mut tail=self.chat.iter().rev().filter(|(object,_)|!self.hide_objects || !object)
-                    .take(3).map(|(_,s)|s.as_str()).collect::<Vec<_>>();
+                let mut tail=self.chat.iter().rev().filter(|(object,..)|!self.hide_objects || !object)
+                    .take(3).map(|(_,id,name,msg)|format!("{}\t{}",self.inbox.names.label(*id,name),msg)).collect::<Vec<_>>();
                 tail.reverse();tail.join("\n")
             }
             200..=263=>self.inbox.tail((page-200) as usize,3),
@@ -37,7 +38,7 @@ impl Menu {
             9=>self.inbox.available(),
             100..=163=>self.inbox.history((page-100) as usize),
             1=>self.people.clone(),
-            2=>self.chat.iter().filter(|(object,_)|!self.hide_objects || !object).map(|(_,s)|s.as_str()).collect::<Vec<_>>().join("\n"),
+            2=>self.chat.iter().filter(|(object,..)|!self.hide_objects || !object).map(|(_,id,name,msg)|format!("{}\t{}",self.inbox.names.label(*id,name),msg)).collect::<Vec<_>>().join("\n"),
             3=>{
                 let mut rows:Vec<_>=self.places.iter().map(|(id,(name,_))|format!("{name}\t{id}")).collect();
                 rows.sort_unstable();
@@ -51,7 +52,7 @@ impl Menu {
         if self.commands.len()>=8 {return false;}
         match kind {
             12|13=>return self.inbox.command(kind,value,&self.people,&mut self.commands),
-            9=>self.chat.clear(),
+            9=>{self.chat.clear();self.ui.bubbles.clear();}
             2 if !value.trim().is_empty() && value.len()<=1023 && !value.chars().any(char::is_control)=>{
                 // Never accidentally speak a channel command in public.
                 let (channel,message)=if value.starts_with('/') && !value.starts_with("/me ") {
@@ -74,10 +75,17 @@ impl Menu {
         }
         true
     }
+    #[cfg(test)]
     pub fn receive(&mut self,name:&str,message:&str,object:bool) {
+        self.line(Uuid::nil(),name,message,object);
+    }
+    pub fn line(&mut self,id:Uuid,name:&str,message:&str,object:bool) {
         if message.is_empty() {return;}
         if self.chat.len()>=80 {self.chat.pop_front();}
-        self.chat.push_back((object,format!("{}\t{}",clean(name),clean(message))));
+        self.chat.push_back((object,id,clean(name),clean(message)));
+        if !id.is_nil() {
+            self.ui.say(id,clean(message));
+        }
     }
     pub fn begin(&mut self,pending:bool) {self.places.clear();self.pending=pending;}
     pub fn inventory(&mut self,f:&FolderContents) {

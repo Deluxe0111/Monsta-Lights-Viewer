@@ -1,3 +1,4 @@
+mod interaction;
 mod settings;
 mod disk;
 mod joint_overrides;

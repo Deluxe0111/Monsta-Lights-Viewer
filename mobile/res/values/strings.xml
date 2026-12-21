@@ -167,4 +167,15 @@
     <string name="im_retry">Reconnect to chat</string>
     <string name="im_groups">Start a group chat</string>
     <string name="new_im">Message someone nearby</string>
+    <string-array name="radial"><item>Touch</item><item>Sit</item><item>Stand</item><item>Inspect</item><item>Contents</item><item>Profile</item><item>Pay</item><item>—</item><item>Buy</item><item>—</item><item>Detach</item><item>Focus</item><item>Copy UUID</item><item>IM</item></string-array>
+    <string-array name="name_modes"><item>Display name</item><item>Display name (username)</item><item>Username</item></string-array>
+    <string name="name_mode">Chat names</string>
+    <string name="avatar_tags">Avatar name tags</string>
+    <string name="group_titles">Active group titles</string>
+    <string name="bubbles">Local chat bubbles</string>
+    <string name="detach_confirm">Detach this attachment?</string>
+    <string name="world_wait">Loading…</string>
+    <string name="world_timeout">No response from the simulator.</string>
+    <string name="world_empty">No information available.</string>
+    <string name="custom_amount">Custom amount (L$)</string>
 </resources>

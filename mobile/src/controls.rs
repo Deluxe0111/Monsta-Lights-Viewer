@@ -124,6 +124,12 @@ impl Camera {
         if self.live {
             let axes=self.steering(seconds);
             let mut s = crate::session::state();
+            if let (Some(target),Some(origin))=(s.menu.ui.focus.take(),s.origin) {
+                let delta=target-origin-Vec3::Z*0.65;
+                self.yaw=delta.x.atan2(delta.y);
+                self.pitch=delta.z.atan2(delta.truncate().length()).clamp(-1.4,1.4);
+                crate::bridge::wake();
+            }
             s.input = (axes, self.yaw, self.pitch,self.facing);
             s.first = self.first;
         } else {

@@ -93,7 +93,7 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_connect(
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_panel(env:JNIEnv,_:JClass,page:i32)->jstring {
     let s=session::state();
-    let data=if page==7 {crate::disk::stats()} else if s.phase==3 {s.menu.snapshot(page)} else {String::new()};
+    let data=if page==7 {crate::disk::stats()} else if s.phase==3 && page>=300 {s.menu.ui.panel(page,&s)} else if s.phase==3 {s.menu.snapshot(page)} else {String::new()};
     drop(s);
     env.new_string(data).map(|v|v.into_raw()).unwrap_or(std::ptr::null_mut())
 }
@@ -108,13 +108,21 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_command(mut 
         let Some(settings)=crate::settings::Settings::parse(&String::from(v)) else {return 0};
         if settings.disk!=s.settings.disk && !crate::disk::limit(settings.disk) {return 0}
         s.settings=settings;
+        s.menu.inbox.names.mode=settings.names;
         s.menu.speech=settings.speech;
         s.menu.hide_objects=settings.objects==0;
         drop(s);
         wake();
         return 1;
     }
-    u8::from(s.phase==3 && s.menu.command(kind,&String::from(v)))
+    if s.phase!=3{return 0}
+    let m=&mut s.menu;
+    if (20..=23).contains(&kind){
+        let ok=m.ui.command(kind,&String::from(v),&mut m.commands).is_some();
+        drop(s);wake();
+        return u8::from(ok)
+    }
+    u8::from(m.command(kind,&String::from(v)))
 }
 
 #[unsafe(no_mangle)]

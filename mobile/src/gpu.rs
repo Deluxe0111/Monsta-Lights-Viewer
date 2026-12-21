@@ -376,6 +376,7 @@ impl Gpu {
                 let joint=scene.anchors.get(&slot).and_then(|&(p,q)|self.posed.get(slot).map(|&m|(m,p,q)));
                 self.worn.push(place(item,roots[i],joint));
             }
+            crate::interaction::frame(scene,matrix,&roots,&self.worn,&self.posed,first);
             if !self.worn.is_empty(){
                 self.queue.write_buffer(&self.instances,std::mem::size_of::<crate::world::Instance>() as u64,bytemuck::cast_slice(&self.worn));
             }

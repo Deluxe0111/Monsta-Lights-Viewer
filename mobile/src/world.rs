@@ -9,6 +9,7 @@ use glam::{Vec3,Quat,Mat4};
 use std::{collections::HashMap,sync::Arc};
 
 pub struct Node {
+    pub title:String,
     pub name:String,
     pub position: Vec3,
     pub rotation: Quat,
@@ -32,7 +33,7 @@ impl Node {
             let last=o.name_value("LastName").filter(|s|s!="Resident").unwrap_or_default();
             format!("{first} {last}").trim().to_owned()
         } else {String::new()};
-        Some(Self {name,position:o.position,rotation:o.rotation,parent:o.parent_id,avatar:o.is_avatar(),
+        Some(Self {title:if o.is_avatar(){o.name_value("Title").unwrap_or_default()}else{String::new()},name,position:o.position,rotation:o.rotation,parent:o.parent_id,avatar:o.is_avatar(),
             item:o.name_value("AttachItemID").and_then(|s|s.trim().parse().ok()),point:o.attachment_point(),id:o.full_id,materials:o.extra.render_materials,size:o.scale,volume:o.volume,te:o.texture_entry})
     }
 }
@@ -97,7 +98,9 @@ pub struct Batch {
     pub draws: Vec<Draw>,
     pub scenery:HashMap<FaceKey,Arc<Block>>,
     pub static_draws:Vec<(FaceKey,std::ops::Range<u32>)>,
-    groups: HashMap<Key,(std::ops::Range<u32>,Vec<Instance>)>,
+    pub sources:Vec<(Uuid,i32,usize)>,
+    pub tags:Vec<(Uuid,String,String,f32)>,
+    groups: HashMap<Key,(std::ops::Range<u32>,Vec<(Instance,Uuid)>)>,
     work:usize,
     pub loaded: usize,
     pub total: usize,
@@ -245,7 +248,7 @@ impl Batch {
                 (start..self.indices.len() as u32,Vec::new())
             });
             if !group.0.is_empty() {
-                group.1.push(instance);
+                group.1.push((instance,look.node.map_or(Uuid::nil(),|n|n.id)));
                 self.work+=f.indices.len();
                 drawn=true;
             }
@@ -258,11 +261,14 @@ impl Batch {
         self.instances.push(Default::default());
         let mut groups:Vec<_>=self.groups.drain().collect();
         groups.sort_unstable_by_key(|(k,g)|(k.6.is_none(),g.0.start,*k));
-        for ((own,body,asset,level,face,_,actor),(indices,items)) in groups {
+        for ((own,body,asset,level,face,palette,actor),(indices,items)) in groups {
             if items.is_empty() { continue; }
             let start=self.instances.len() as u32;
             if let Some(a)=actor {self.wearers.resize(self.wearers.len()+items.len(),a);}
-            self.instances.extend(items);
+            for (item,id) in items {
+                self.instances.push(item);
+                self.sources.push((id,face as i32,palette));
+            }
             let instances=start..self.instances.len() as u32;
             let key=(asset,level,face);
             if actor.is_none() && !body && self.scenery.contains_key(&key) {
@@ -359,6 +365,8 @@ impl World {
         }
         let mut actors=HashMap::new();
         let me=local.and_then(|id|self.nodes.get(&id));
+        let tag=|n:&Node|(n.id,crate::menu::clean(&n.name),crate::menu::clean(&n.title),(n.size.z*0.5).clamp(0.85,2.5)+0.18);
+        out.tags.push(me.map(tag).unwrap_or_default());
         let (actor,base)=self.motions.actor(net,self.images.base.as_deref(),me.map_or(Uuid::nil(),|n|n.id),
             origin,me.is_some_and(|n|n.parent!=0),&mut out.motion);
         if let Some(id)=local {actors.insert(id,actor);}
@@ -377,6 +385,7 @@ impl World {
                         let (actor,base)=self.motions.actor(net,self.images.base.as_deref(),n.id,pose.p+origin,n.parent!=0,&mut out.motion);
                         actors.insert(id,actor);
                         let palette=out.motion.bind(actor,base.bind.clone(),Mat4::IDENTITY);
+                        out.tags.push(tag(n));
                         out.roots.push((n.id,pose.p+origin,pose.q));
                         let other=Surface {actor:Some(actor),hide:masks.get(&id).copied().unwrap_or_default(),palette,node:None,bakes:bakes(id),overrides:None,body:true,own:false,geometry:(Uuid::nil(),actor)};
                         out.draw(net,&mut self.images,&base,Pose::default(),Vec3::ONE,&other,&mut others);
@@ -472,7 +481,7 @@ impl World {
 mod tests {
     use super::*;
     fn node(parent:u32,position:Vec3) -> Node {
-        Node {name:String::new(),parent,position,rotation:Quat::IDENTITY,avatar:false,size:Vec3::ONE,
+        Node {title:String::new(),name:String::new(),parent,position,rotation:Quat::IDENTITY,avatar:false,size:Vec3::ONE,
             volume:aurora_prim::RawShape::default().to_params(),point:0,item:None,te:None,id:Uuid::nil(),materials:Vec::new()}
     }
     #[test]

@@ -37,6 +37,7 @@ pub fn start(req: LoginRequest, restore:bool) {
     s.menu=Default::default();
     s.menu.hide_objects=s.settings.objects==0;
     s.menu.speech=s.settings.speech;
+    s.menu.inbox.names.mode=s.settings.names;
     s.phase = 1;
     s.first = false;
     s.origin=None; s.steps.clear();
@@ -144,6 +145,10 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 let (commands,fetch)={
                     let mut s=state();
                     let m=&mut s.menu;
+                    if let (Some(handle),Some(me))=(region,agent) {
+                        m.ui.dispatch(&world,handle,me,&net);
+                        if m.ui.focus.is_some(){crate::bridge::wake();}
+                    }
                     if m.teleport==1 && teleport.elapsed().as_secs()>60 && m.commands.is_empty() {m.teleport=2;}
                     if m.pending && fetched.elapsed().as_secs()>30 {
                         m.failed=true;m.pending=false;waiting.clear();
@@ -154,6 +159,10 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     last_profile=Instant::now();
                     let (request,pictures)={
                         let mut s=state();
+                        let mut ids:Vec<_>=s.menu.inbox.speakers().collect();
+                        ids.extend(s.menu.ui.bubbles.keys().copied());
+                        if let Some(scene)=&s.scene {ids.extend(scene.tags.iter().map(|t|t.0));}
+                        if let Some(cmd)=s.menu.inbox.names.request(ids.into_iter()){net.send(cmd);}
                         (s.menu.inbox.next_profile(),s.menu.inbox.pictures())
                     };
                     if let Some(request)=request {net.send(request);}
@@ -280,6 +289,8 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 }
                 agent = Some(login.agent_id);
                 state().menu.inbox.me=login.agent_id;
+                state().menu.ui.folder=aurora_net::inventory::parse_skeleton(&login.raw["inventory-skeleton"])
+                    .into_iter().find(|f|f.type_default==6).map(|f|f.id).unwrap_or_default();
                 running=None;
                 region = Some(login.region_handle());
                 let mut s = state();
@@ -329,6 +340,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 speed=Vec3::ZERO; steps.clear(); moved=false;
                 let mut s = state();
                 if s.stop { continue; }
+                s.menu.ui.reset_region();
                 s.menu.teleport=0;
                 s.phase = 3;
                 s.region = names.get(&handle).cloned().unwrap_or_default();
@@ -346,13 +358,21 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 }
                 dirty=true;
             }
+            NetEvent::DisplayNames{names,..}=>{
+                let mut s=state();
+                for n in names {s.menu.inbox.names.put(n);}
+            }
+            NetEvent::DisplayNameUpdate{name,..}=>state().menu.inbox.names.put(name),
+            e @ (NetEvent::ScriptDialog{..}|NetEvent::ObjectProperties(_)|NetEvent::TaskInventory{..}
+                |NetEvent::PayPrice{..}|NetEvent::ActiveGroup{..})=>state().menu.ui.event(&e),
             e @ (NetEvent::InstantMessage(_) | NetEvent::SessionInvite(_) | NetEvent::SessionStarted{..}
                 | NetEvent::SessionError{..} | NetEvent::SessionClosed{..} | NetEvent::ChatSessionReply{..}
                 | NetEvent::Groups(_) | NetEvent::GroupDropped(_) | NetEvent::AvatarProfile(_) | NetEvent::GroupProfile(_))
-                =>state().menu.inbox.event(e),
+                =>{let mut s=state();s.menu.ui.event(&e);s.menu.inbox.event(e);}
             NetEvent::Chat(c) => {
                 if matches!(c.chat_type,aurora_net::ChatType::Normal|aurora_net::ChatType::Shout|aurora_net::ChatType::Whisper|aurora_net::ChatType::Region) {
-                    state().menu.receive(&c.from_name,&c.message,matches!(c.source_type,aurora_net::ChatSourceType::Object));
+                    let id=if matches!(c.source_type,aurora_net::ChatSourceType::Agent){c.source_id}else{uuid::Uuid::nil()};
+                    state().menu.line(id,&c.from_name,&c.message,matches!(c.source_type,aurora_net::ChatSourceType::Object));
                 }
             }
             NetEvent::TeleportFailed{..}=>state().menu.teleport=2,
