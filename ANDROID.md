@@ -1,4 +1,4 @@
-# Monsta Lights Android preview 0.13.1
+# Monsta Lights Android preview 0.13.2
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
@@ -199,6 +199,11 @@ The counters cover this app process, including earlier logins.
    then turn around. The default 96 metre request is a ceiling for object centres
    before accounting for object size. Simulator interest, geometry limits
    and texture availability can reduce actual coverage.
+   Test a furnished interior at 128 metres draw and 32 metres highest detail.
+   Walk past small decorations, turn through 180 degrees, and return. Watch
+   nearby windows, floor and walls for missing sections. Broad panels and
+   large building shells receive priority based on their dimensions. The
+   viewer can use a complete lower LOD when a higher one exceeds the budget.
    For a repeatable streaming check, set draw distance to 32 metres. Approach
    a small stationary object from 45 metres, then back out to 45 and return.
    The object should leave the view outside 32 metres and reuse its geometry
