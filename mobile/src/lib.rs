@@ -4,6 +4,7 @@ mod settings;
 mod disk;
 mod joint_overrides;
 mod actions;
+mod bag;
 mod menu;
 mod inbox;
 mod shape;

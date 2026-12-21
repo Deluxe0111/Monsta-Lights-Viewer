@@ -147,6 +147,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 let (commands,fetch)={
                     let mut s=state();
                     let m=&mut s.menu;
+                    m.bag.expire();
                     if let (Some(handle),Some(me))=(region,agent) {
                         m.rlv.seated=local.and_then(|k|world.nodes.get(&k)).is_some_and(|n|n.parent!=0);
                         m.ui.dispatch(&world,handle,me,&net,&m.rlv,origin);
@@ -188,6 +189,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     }
                 }
                 for cmd in commands {
+                    if matches!(cmd,NetCommand::EditInventory{..}){outfit=None;}
                     if !state().menu.rlv.permit(&cmd){continue}
                     if let NetCommand::Chat{message,channel,chat_type}=cmd {
                         let sends=state().menu.rlv.outgoing_chat(&message,channel,chat_type);
@@ -296,6 +298,13 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
             continue;
         }
         match &event {
+            NetEvent::InventoryContents(_)|NetEvent::InventoryUpdated{..}|NetEvent::InventoryItems(_)
+            |NetEvent::InventoryFetchFailed{..}|NetEvent::InventoryItemsFailed{..}
+            |NetEvent::InventoryItemsMissing{..}|NetEvent::InventoryEdited{..}=>{
+                let mut s=state();
+                let m=&mut s.menu;
+                m.bag.event(&event,&m.rlv,&mut m.commands);
+            }
             NetEvent::InstantMessage(_)|NetEvent::FriendsOnline{..}|NetEvent::FriendshipTerminated(_)
             |NetEvent::ScriptQuestion{..}|NetEvent::Balance(_)|NetEvent::MoneyTransaction{..}
             |NetEvent::Alert{..}|NetEvent::TeleportFailed{..}|NetEvent::TeleportFinished{..}
@@ -340,6 +349,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 }
                 state().menu.ui.folder=skeleton.iter().find(|f|f.type_default==6).map(|f|f.id).unwrap_or_default();
                 state().menu.ui.trash=skeleton.iter().find(|f|f.type_default==14).map(|f|f.id).unwrap_or_default();
+                state().menu.bag.init(login.agent_id,login.inventory_root,skeleton);
                 running=None;
                 region = Some(login.region_handle());
                 let mut s = state();

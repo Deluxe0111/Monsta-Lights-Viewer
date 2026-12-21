@@ -7,6 +7,7 @@ use uuid::Uuid;
 #[derive(PartialEq)]
 enum Kind {
     Social(u8,Uuid,Uuid,bool),
+    Inventory(u8,Uuid,Uuid,u8),
     Script(Uuid,Uuid,i32,u64,bool),
 }
 struct Request {
@@ -19,7 +20,7 @@ struct Request {
 impl Request {
     fn live(&self)->bool{
         self.at.elapsed().as_secs()<match self.kind {
-            Kind::Social(38,..)=>3600,
+            Kind::Social(38,..)|Kind::Inventory(..)=>3600,
             Kind::Social(..)=>120,
             Kind::Script(..)=>60,
         }
@@ -53,7 +54,7 @@ fn grantable(bits:i32,experience:bool,r:&Rlva)->bool{
 }
 impl Actions {
     pub fn crossing(&mut self){
-        self.pending.retain(|p|matches!(p.kind,Kind::Social(..)) && p.live());
+        self.pending.retain(|p|matches!(p.kind,Kind::Social(..)|Kind::Inventory(..)) && p.live());
         self.vertical=None;
         self.cancellable=false;
     }
@@ -101,6 +102,8 @@ impl Actions {
             NetEvent::InstantMessage(i) if !i.from_group && !i.from_agent_id.is_nil()=>{
                 let id=i.from_agent_id;
                 match i.dialog {
+                    4|9 if !i.session_id.is_nil() && i.binary_bucket.len()==if i.dialog==4{17}else{1}=>
+                        self.push(Kind::Inventory(i.dialog,id,i.session_id,i.binary_bucket[0]),&i.from_name,&i.message),
                     22|26|38 if (i.dialog==26 || !i.session_id.is_nil()) && (!i.offline || i.dialog==38)=>
                         self.push(Kind::Social(i.dialog,id,i.session_id,i.offline),&i.from_name,&i.message),
                     39=>{self.friends.entry(id).or_insert(false);self.record(nil,9,&i.from_name);}
@@ -134,6 +137,8 @@ impl Menu {
                         Kind::Social(d,id,_,_)=>(
                             match d{22=>1,26=>2,_=>3},0,self.social_allowed(d,id),
                             if r.has("showloc") || !r.allows_im("recvim",id){""}else{p.detail.as_str()}),
+                        Kind::Inventory(_,from,_,ty)=>(12,0,!self.bag.destination(ty as i32).is_nil() && !r.has("showinv") && !r.has("recvshare"),
+                            if r.has("showinv") || r.has("showloc") || !r.allows_im("recvim",from){""}else{p.detail.as_str()}),
                         Kind::Script(_,_,bits,_,exp)=>(4,bits,grantable(bits,exp,r),p.detail.as_str()),
                     };
                     rows.push(format!("{code}\t{}\t{}\t{bits}\t{}\t{detail}",p.token,u8::from(ok),p.name));
@@ -186,6 +191,12 @@ impl Menu {
                 remove=Some(index);
                 let accept=k==33;
                 match a.pending[index].kind {
+                    Kind::Inventory(d,to,id,ty)=>{
+                        let dest=self.bag.destination(ty as i32);
+                        if accept && (dest.is_nil() || r.has("showinv") || r.has("recvshare")){return false}
+                        NetCommand::SendImDialog{to,id,dialog:d+if accept{1}else{2},message:String::new(),
+                            bucket:if accept{dest.as_bytes().to_vec()}else{vec![0]}}
+                    }
                     Kind::Script(task_id,item_id,bits,region,exp)=>{
                         if accept && !grantable(bits,exp,r){return false}
                         NetCommand::ScriptAnswer{task_id,item_id,region,questions:if accept{bits}else{0}}
@@ -242,6 +253,24 @@ impl Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inventory_offers_require_one_explicit_answer(){
+        let mut m=Menu::default();
+        let root=Uuid::from_u128(1);
+        let sender=Uuid::from_u128(2);
+        let txn=Uuid::from_u128(3);
+        m.bag.init(Uuid::from_u128(4),root,vec![]);
+        for (d,k,answer) in [(4,33,5),(9,34,11)]{
+            m.actions.push(Kind::Inventory(d,sender,txn,6),"Giver","Box");
+            let key=m.actions.pending[0].token.to_string();
+            assert!(m.commands.is_empty());
+            assert!(m.command(k,&key));
+            assert!(!m.command(k,&key));
+            let Some(NetCommand::SendImDialog{dialog,bucket,id,to,..})=m.commands.pop_front() else{panic!()};
+            assert_eq!((dialog,id,to),(answer,txn,sender));
+            if k==33{assert_eq!(bucket,root.as_bytes().to_vec());}
+        }
+    }
     #[test]
     fn permissions_are_scoped_and_single_use(){
         let mut m=Menu::default();

@@ -11,6 +11,7 @@ pub(crate) fn clean(s:&str)->String {
 
 #[derive(Default)]
 pub struct Menu {
+    pub bag:crate::bag::Bag,
     pub actions:crate::actions::Actions,
     pub people:String,
     pub inbox:crate::inbox::Inbox,
@@ -48,6 +49,7 @@ impl Menu {
             }
             5 if !self.rlv.has("showloc")=>self.location.clone(),
             14=>self.rlv.report(),
+            21 if !self.rlv.has("showinv")=>self.bag.panel.clone(),
             16..=20=>self.action_panel(page),
             _=>String::new(),
         }
@@ -55,6 +57,12 @@ impl Menu {
     pub fn command(&mut self,kind:i32,value:&str)->bool {
         if self.commands.len()>=8 {return false;}
         match kind {
+            50..=59=>{
+                if kind==57 && self.teleport==1{return false}
+                let ok=self.bag.command(kind,value,&self.rlv,&mut self.commands);
+                if ok && kind==57{self.teleport=1;}
+                return ok
+            }
             30..=45=>return self.action_command(kind,value),
             12|13=>{
                 if self.rlv.enabled{

@@ -12,7 +12,7 @@ const RESTRICTIONS:&[&str]=&[
     "sendchat","recvchat","recvchatfrom","recvemote","recvemotefrom","redirchat","rediremote",
     "chatnormal","chatshout","chatwhisper","sendchannel","sendchannel_except","emote",
     "sendim","sendimto","recvim","recvimfrom","startim","startimto","permissive","notify",
-    "fly","jump","tplure","tprequest","setgroup","detach","remattach","sit","unsit","sittp","tplm","tploc","tplocal","alwaysrun","buy","shownearby","showloc","shownametags",
+    "recvshare","showinv","addattach","addoutfit","remoutfit","fly","jump","tplure","tprequest","setgroup","detach","remattach","sit","unsit","sittp","tplm","tploc","tplocal","alwaysrun","buy","shownearby","showloc","shownametags",
     "touchall","touchworld","touchattach","touchattachself","touchattachother","touchthis","touchme",
     "fartouch","touchfar","setcam_avdistmin","setcam_avdistmax","camdistmin","camdistmax",
     "setoverlay","setoverlay_touch",
@@ -245,7 +245,8 @@ fn valid_option(c:&Command)->bool{
         "setcam_avdistmin"|"setcam_avdistmax"=>c.option.parse::<f32>().is_ok_and(|x|x.is_finite() && x>=0.),
         "fartouch"|"sittp"|"tplocal"=>c.option.is_empty() || c.option.parse::<f32>().is_ok_and(|x|x.is_finite() && x>=0.),
         "touchthis"|"recvchatfrom"|"recvemotefrom"|"recvimfrom"|"sendimto"|"startimto"=>Uuid::parse_str(&c.option).is_ok(),
-        "remattach"|"detach"=>c.option.is_empty() || point(&c.option).is_some(),
+        "addoutfit"|"remoutfit"=>true,
+        "addattach"|"remattach"|"detach"=>c.option.is_empty() || point(&c.option).is_some(),
         "shownametags" if c.option.parse::<f32>().is_ok_and(|x|x.is_finite() && x>=0.)=>true,
         "recvim"|"sendim"|"startim" if im_range(&c.option).is_some()=>true,
         "tplure"|"tprequest"|"recvchat"|"recvemote"|"recvim"|"sendim"|"startim"|"shownametags"|"touchworld"|"touchattach"|"touchattachother"=>
