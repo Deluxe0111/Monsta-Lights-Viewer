@@ -35,6 +35,8 @@ pub struct Settings {
     pub home:i32,
     pub private_bar:i32,
     pub disk:i32,
+    pub cpu_skin:i32,
+    pub joint_edits:i32,
 }
 impl Default for Settings {
     fn default()->Self {
@@ -73,6 +75,8 @@ impl Default for Settings {
             home:0,
             private_bar:0,
             disk:2,
+            cpu_skin:1,
+            joint_edits:0,
         }
     }
 }
@@ -119,12 +123,14 @@ impl Settings {
                 "home" if (0..=1).contains(&n)=>{out.home=n;1<<31}
                 "private_bar" if (0..=1).contains(&n)=>{out.private_bar=n;1<<32}
                 "disk" if (0..=8).contains(&n)=>{out.disk=n;1<<33}
+                "cpu_skin" if (0..=1).contains(&n)=>{out.cpu_skin=n;1<<34}
+                "joint_edits" if (0..=1).contains(&n)=>{out.joint_edits=n;1<<35}
                 _=>return None
             };
             if seen&bit!=0 {return None;}
             seen|=bit;
         }
-        (seen==(1<<34)-1).then_some(out)
+        (seen==(1<<36)-1).then_some(out)
     }
     pub fn next_frame(self,prev:std::time::Instant,now:std::time::Instant)->Option<std::time::Instant>{
         let rate=[0,15,30,45,60,90,120][self.fps as usize];
@@ -137,7 +143,7 @@ impl Settings {
 }
 #[test]
 fn preferences_require_one_complete_valid_snapshot() {
-    let defaults="draw=96,near=24,maps=255,pbr=1,fetch=14,avatars=24,avatar_range=96,basic=0,fov=65,boom=335,elevation=38,pad_speed=100,deadzone=16,invert_pad=0,touch_speed=100,invert_touch=0,swap_touch=0,stats=1,awake=0,font=15,autoscroll=1,objects=1,people_range=96,fps=4,shoulder=0,run=0,bind_x=1,bind_y=2,bind_l1=3,bind_r1=4,speech=1,home=0,private_bar=0,disk=2";
+    let defaults="draw=96,near=24,maps=255,pbr=1,fetch=14,avatars=24,avatar_range=96,basic=0,fov=65,boom=335,elevation=38,pad_speed=100,deadzone=16,invert_pad=0,touch_speed=100,invert_touch=0,swap_touch=0,stats=1,awake=0,font=15,autoscroll=1,objects=1,people_range=96,fps=4,shoulder=0,run=0,bind_x=1,bind_y=2,bind_l1=3,bind_r1=4,speech=1,home=0,private_bar=0,disk=2,cpu_skin=1,joint_edits=0";
     assert_eq!(Settings::parse(defaults),Some(Settings::default()));
     assert!(Settings::parse(&defaults.replace("disk=2","disk=9")).is_none());
     assert!(Settings::parse(&defaults.replace("bind_x=1","bind_x=8")).is_none());

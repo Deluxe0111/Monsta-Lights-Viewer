@@ -293,6 +293,7 @@ mod tests {
             let base=frame.bind(0,body.bind.clone(),Mat4::IDENTITY) as usize;
             for step in 0..12 {
                 let palette=frame.matrices(start+std::time::Duration::from_millis(step*100));
+                let bones:Vec<_>=palette[base..].iter().map(Mat4::from_cols_array).collect();
                 for face in &body.faces {
                     let mut positions=Vec::new();
                     for (p,[indices,weights]) in face.points.iter().zip(&face.skin) {
@@ -305,6 +306,9 @@ mod tests {
                         }
                         q/=sum;
                         assert!(q.is_finite() && q.length()<2.,"outlier {q:?}");
+                        let cpu=crate::gpu::deform(crate::scene::Vertex{position:*p,colour:[0.,0.,1.],
+                            uv:[0.;2],joints:*indices,weights:*weights},&bones);
+                        assert!(q.distance(Vec3::from_array(cpu.position))<0.0001);
                         positions.push(q);
                     }
                     for tri in face.indices.chunks_exact(3) {

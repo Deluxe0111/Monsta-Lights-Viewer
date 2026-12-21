@@ -12,6 +12,8 @@ final class Options {
         FETCH("fetch",R.string.opt_fetch,1,4,16,2,14,"",6,10),
         AVATARS("avatars",R.string.opt_avatars,2,2,32,2,24,"",6,12),
         AVATAR_RANGE("avatar_range",R.string.opt_avatar_range,2,16,96,8,96," m",32,56),
+        CPU_SKIN("cpu_skin",R.string.cpu_skin,2,0,1,1,1,"",-1,-1),
+        JOINT_EDITS("joint_edits",R.string.joint_edits,2,0,1,1,0,"",-1,-1),
         BASIC("basic",R.string.basic_motion,2,0,1,1,0,"",-1,-1),
         FOV("fov",R.string.opt_fov,3,45,95,5,65,"°",-1,-1),
         BOOM("boom",R.string.opt_boom,3,150,600,5,335,"cm",-1,-1),

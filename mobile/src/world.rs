@@ -47,10 +47,14 @@ fn detail(distance:f32,extent:f32,worn:bool,near:f32)->u8 {
 pub type Instance = [[f32;4];6];
 pub type Draw = (std::ops::Range<u32>,std::ops::Range<u32>,bool);
 // Body indices and prim cache indices can coincide in the same batch.
-type Key = (bool,bool,Uuid,usize,usize);
+// CPU-deformed geometry belongs to one palette, even for identical outfits.
+type Key = (bool,bool,Uuid,usize,usize,usize);
+pub type SkinRange=(std::ops::Range<usize>,std::ops::Range<usize>);
 
 #[derive(Default)]
 pub struct Batch {
+    cpu_skin:bool,
+    pub skin_ranges:Vec<SkinRange>,
     pub motion:crate::motion::Frame,
     pub used: Used,
     pub cached: usize,
@@ -106,7 +110,9 @@ impl Batch {
         let scale = scale.clamp(Vec3::splat(0.001),Vec3::splat(256.));
         for (i,f) in model.faces.iter().enumerate() {
             if f.indices.is_empty() || self.work+f.indices.len()>30_000_000 { continue; }
-            let key=(look.own,look.body,look.geometry.0,look.geometry.1,i);
+            let cpu=self.cpu_skin && look.palette>0.;
+            let base_palette=if cpu {look.palette as usize} else {0};
+            let key=(look.own,look.body,look.geometry.0,look.geometry.1,i,base_palette);
             if !self.groups.contains_key(&key) &&
                 (f.points.len()>budget.0 || f.indices.len()>budget.1 || self.groups.len()>=12288) { continue; }
             let mat = look.node.and_then(|n|n.materials.iter().find(|(face,_)| *face as usize==i).map(|x|x.1));
@@ -127,7 +133,7 @@ impl Batch {
             let instance=[
                 pose.p.extend(if paint.fullbright {2.} else {1.}).to_array(),
                 pose.q.to_array(), scale.extend(layer).to_array(), colour.extend(cutoff).to_array(),
-                [a[0]-u,b[0]-u,u,look.palette],[a[1]-v,b[1]-v,v,0.],
+                [a[0]-u,b[0]-u,u,if cpu {0.} else {look.palette}],[a[1]-v,b[1]-v,v,model.bind.len() as f32],
             ];
             let group=self.groups.entry(key).or_insert_with(|| {
                 budget.0-=f.points.len();
@@ -139,6 +145,9 @@ impl Batch {
                     let [joints,weights]=f.skin.get(j).copied().unwrap_or_default();
                     self.points.push(Vertex {position:*p,colour:f.normals.get(j).copied().unwrap_or([0.,0.,1.]),
                         uv:[u,v],joints,weights});
+                }
+                if cpu && !f.skin.is_empty() {
+                    self.skin_ranges.push((base as usize..self.points.len(),base_palette..base_palette+model.bind.len()));
                 }
                 for tri in f.indices.chunks_exact(3) {
                     if tri.iter().all(|i| (*i as usize)<f.points.len()) {
@@ -161,7 +170,7 @@ impl Batch {
         self.instances.push(Default::default());
         let mut groups:Vec<_>=self.groups.drain().collect();
         groups.sort_unstable_by_key(|(_,g)|g.0.start);
-        for ((own,_,_,_,_),(indices,items)) in groups {
+        for ((own,_,_,_,_,_),(indices,items)) in groups {
             if items.is_empty() { continue; }
             let start=self.instances.len() as u32;
             self.instances.extend(items);
@@ -193,7 +202,7 @@ impl World {
     }
 
     pub fn build(&mut self,net:&NetClient,origin:Vec3,local:Option<u32>,yaw:f32) -> Batch {
-        let mut out = Batch::default();
+        let mut out = Batch{cpu_skin:self.settings.cpu_skin!=0,..Default::default()};
         let near=self.settings.near as f32;
         self.stream.begin_view();
         let body = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2-yaw);
@@ -292,7 +301,7 @@ impl World {
                 let drawn=if m.rigged && owner.is_some() {
                     let (a,mut anchor) = owner.unwrap_or_default();
                     let Some(&actor)=actors.get(&a) else {continue};
-                    if let Some(skin)=&m.overrides {out.motion.override_joints(actor,sculpt.texture,skin);}
+                    if self.settings.joint_edits!=0 && let Some(skin)=&m.overrides {out.motion.override_joints(actor,sculpt.texture,skin);}
                     look.palette=out.motion.bind(actor,m.bind.clone(),Mat4::IDENTITY);
                     if look.palette==0. {continue;}
                     anchor.p-=origin;
@@ -368,6 +377,12 @@ mod tests {
         let net = NetClient::new_mobile().unwrap();
         let result = w.build(&net,Vec3::ZERO,None,0.);
         assert_eq!(result.avatars,1);
+        assert_eq!(result.skin_ranges.len(),6);
+        assert_ne!(result.skin_ranges[0].1,result.skin_ranges[3].1);
+        let matrices:Vec<_>=result.motion.matrices(std::time::Instant::now()).iter().map(Mat4::from_cols_array).collect();
+        crate::gpu::upload_skin(&result,&matrices,&mut Vec::new(),|_,points|{
+            assert!(points.iter().all(|v|Vec3::from_array(v.position).length()<2.));
+        });
         assert!(result.draws.iter().any(|d|d.2));
         assert!(result.draws.iter().any(|d|!d.2 && d.1.len()==2));
         for (_,range,_) in &result.draws {
@@ -380,6 +395,43 @@ mod tests {
         assert!(w.prims.iter().any(|(_,lod,_)|*lod==1));
         assert!(result.indices.iter().all(|i| (*i as usize)<result.points.len()));
         assert!(result.points.iter().all(|p| p.position.iter().all(|x| x.is_finite())));
+    }
+    #[test]
+    fn identical_worn_faces_keep_separate_palettes(){
+        use crate::model::Face;
+        let net=NetClient::new_mobile().unwrap();
+        let mut images=Images::default();
+        let mut batch=Batch{cpu_skin:true,..Default::default()};
+        let mut budget=(100,100);
+        let shape=Model{
+            bind:Arc::new(vec![(0,Mat4::IDENTITY),(1,Mat4::IDENTITY)]),rigged:true,
+            faces:vec![Face{points:vec![[0.,0.,0.],[0.,1.,0.],[0.,0.,1.]],
+                skin:vec![[[0,1,2,255],[50,150,20,35]];3],indices:vec![0,1,2],
+                normals:vec![[0.,0.,1.];3],uvs:Vec::new()}],..Default::default()
+        };
+        let look=Surface{node:None,bakes:None,overrides:None,body:false,own:false,
+            palette:1.,geometry:(Uuid::from_u128(22),3)};
+        for palette in [1.,3.] {
+            let face=Surface{palette,..look};
+            assert!(batch.draw(&net,&mut images,&shape,Pose::default(),Vec3::ONE,&face,&mut budget));
+        }
+        batch.finish();
+        assert_eq!(batch.skin_ranges,vec![(0..3,1..3),(3..6,3..5)]);
+        assert!(batch.instances.iter().all(|i|i[4][3]==0.));
+        let mut scratch=Vec::new();
+        for factor in [1.,-1.,1.] {
+            let matrices=[0.,0.,1.,0.,-1.].map(|x|Mat4::from_translation(Vec3::X*(x*factor)));
+            let mut calls=0;
+            crate::gpu::upload_skin(&batch,&matrices,&mut scratch,|offset,vertices|{
+                calls+=1;
+                assert_eq!((offset,vertices.len()),(0,6));
+                for (i,p) in vertices.iter().enumerate(){
+                    assert_eq!(p.position[0],if i<3 {0.75*factor} else {-0.75*factor});
+                    assert_eq!(p.colour,[0.,0.,1.]);
+                }
+            });
+            assert_eq!(calls,1);
+        }
     }
     #[test]
     fn hud_and_missing_parents_stay_out_of_world() {

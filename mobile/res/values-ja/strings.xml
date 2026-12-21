@@ -153,4 +153,6 @@
     <string name="wipe_wait">削除を要求しました</string>
     <string name="search_pref">設定を検索</string>
     <string name="disk_stats">使用量 · 起動後のヒット数 / 検索数</string>
+    <string name="cpu_skin">CPU スキニング（互換モード）</string>
+    <string name="joint_edits">装着メッシュによる関節変更を許可</string>
 </resources>

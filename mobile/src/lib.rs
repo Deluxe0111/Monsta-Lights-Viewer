@@ -118,7 +118,7 @@ impl ApplicationHandler for Preview {
                     if self.camera.live != snapshot.is_some() {
                         self.camera.set_live(snapshot.is_some());
                     }
-                    if let Some(items) = snapshot { gpu.world(&items); }
+                    if let Some(items) = snapshot { gpu.world(items); }
                     else { gpu.replace(&scene::plaza()); }
                 } else { drop(state); }
                 let now = Instant::now();

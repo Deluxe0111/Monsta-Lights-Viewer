@@ -34,7 +34,7 @@ fn rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
             var point = vec3<f32>(0.0);
             var direction = vec3<f32>(0.0);
             for (var k=0u; k<4u; k++) {
-                if weights[k] > 0.0 {
+                if weights[k] > 0.0 && joints[k] < u32(v.w) {
                     let m = bones[u32(u.w)+joints[k]];
                     point += (m*vec4<f32>(position,1.0)).xyz*weights[k];
                     direction += (m*vec4<f32>(colour,0.0)).xyz*weights[k];

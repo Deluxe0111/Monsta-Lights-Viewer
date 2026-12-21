@@ -14,6 +14,10 @@ pub struct Gpu {
     camera: w::Buffer,
     bones:w::Buffer,
     pub motion:crate::motion::Frame,
+    cpu_scene:Option<Arc<crate::world::Batch>>,
+    scratch:Vec<Vertex>,
+    last_pose:Option<std::time::Instant>,
+    was_moving:bool,
     group: w::BindGroup,
     textures: w::Texture,
     uploaded: Vec<std::sync::Weak<Pixels>>,
@@ -22,6 +26,43 @@ pub struct Gpu {
     indices: Option<w::Buffer>,
     indexed: Option<Vec<crate::world::Draw>>,
     instances:w::Buffer,
+}
+
+// As in LLSkinningUtil::initSkinningMatrixPalette, combine joint and
+// inverse-bind transforms before blending. Work from immutable bind vertices.
+pub(crate) fn deform(v:Vertex,bones:&[glam::Mat4])->Vertex{
+    let p=glam::Vec3::from_array(v.position);
+    let n=glam::Vec3::from_array(v.colour);
+    let mut point=glam::Vec3::ZERO;
+    let mut normal=glam::Vec3::ZERO;
+    let mut sum=0.;
+    for k in 0..4 {
+        let w=v.weights[k] as f32;
+        if w==0. {continue}
+        let Some(m)=bones.get(v.joints[k] as usize) else{continue};
+        point+=m.transform_point3(p)*w;
+        normal+=m.transform_vector3(n)*w;
+        sum+=w;
+    }
+    if sum==0. || !point.is_finite() || !normal.is_finite(){return v}
+    Vertex{position:(point/sum).to_array(),colour:(normal/sum).to_array(),..v}
+}
+
+pub(crate) fn upload_skin(scene:&crate::world::Batch,matrices:&[glam::Mat4],scratch:&mut Vec<Vertex>,
+               mut upload:impl FnMut(usize,&[Vertex])){
+    scratch.clear();
+    let mut start=0;
+    for (range,palette) in &scene.skin_ranges {
+        let Some(bones)=matrices.get(palette.clone()) else{continue};
+        // Merge adjacent faces without rewriting scenery between avatars.
+        if !scratch.is_empty() && (range.start!=start+scratch.len() || scratch.len()>=65536){
+            upload(start,scratch);
+            scratch.clear();
+        }
+        if scratch.is_empty(){start=range.start;}
+        scratch.extend(scene.points[range.clone()].iter().map(|v|deform(*v,bones)));
+    }
+    if !scratch.is_empty(){upload(start,scratch);}
 }
 
 impl Gpu {
@@ -46,13 +87,13 @@ impl Gpu {
             label: Some("Plaza"), contents: bytemuck::cast_slice(&mesh), usage: w::BufferUsages::VERTEX | w::BufferUsages::COPY_DST,
         });
         let instances=instance_buffer(&device,1);
-        Ok(Self { instances,
+        Ok(Self { instances,cpu_scene:None,scratch:Vec::new(),last_pose:None,was_moving:false,
             surface, device, queue, config, depth: None, pipeline, camera, bones, motion:Default::default(),
             group, textures, uploaded:vec![std::sync::Weak::new();LAYERS], vertices, indices: None, indexed: None, count: mesh.len() as u32,
         })
     }
 
-    pub fn world(&mut self, scene:&crate::world::Batch) {
+    pub fn world(&mut self, scene:Arc<crate::world::Batch>) {
         // Each batch retains its exact images even across eviction and surface recreation.
         for (&slot,p) in &scene.used.layers {
             let last = &mut self.uploaded[slot as usize];
@@ -84,9 +125,12 @@ impl Gpu {
             }));
         }
         if let Some(b) = &self.indices { self.queue.write_buffer(b,0,data); }
+        if !scene.skin_ranges.is_empty(){ self.cpu_scene=Some(scene); }
     }
 
     pub fn replace(&mut self, data: &[Vertex]) {
+        self.cpu_scene=None;
+        self.last_pose=None;
         self.motion=Default::default();
         self.indexed = None;
         self.count = data.len() as u32;
@@ -116,13 +160,28 @@ impl Gpu {
         }).create_view(&Default::default()));
     }
 
-    pub fn draw(&self, matrix: glam::Mat4, first:bool) -> Result<(), w::SurfaceError> {
+    pub fn draw(&mut self, matrix: glam::Mat4, first:bool) -> Result<(), w::SurfaceError> {
         let Some(depth) = &self.depth else { return Ok(()) };
         let frame = self.surface.get_current_texture()?;
         let view = frame.texture.create_view(&Default::default());
         if self.indexed.is_some() {
-            let data=self.motion.matrices(std::time::Instant::now());
-            self.queue.write_buffer(&self.bones,0,bytemuck::cast_slice(&data));
+            let now=std::time::Instant::now();
+            // Update rigid anchors and weighted vertices from the same instant.
+            let due=self.last_pose.is_none_or(|last|now.duration_since(last).as_micros()>=33_000);
+            let moving=self.motion.moving();
+            if self.cpu_scene.is_none() || self.last_pose.is_none() || (moving && due) || (self.was_moving && !moving) {
+                self.was_moving=moving;
+                let data=self.motion.matrices(now);
+                self.queue.write_buffer(&self.bones,0,bytemuck::cast_slice(&data));
+                if let Some(scene)=&self.cpu_scene {
+                    let matrices:Vec<_>=data.iter().map(glam::Mat4::from_cols_array).collect();
+                    upload_skin(scene,&matrices,&mut self.scratch,|start,points|{
+                        self.queue.write_buffer(&self.vertices,(start*std::mem::size_of::<Vertex>()) as u64,
+                            bytemuck::cast_slice(points));
+                    });
+                    self.last_pose=Some(now);
+                }
+            }
         }
         self.queue.write_buffer(&self.camera, 0, bytemuck::cast_slice(&matrix.to_cols_array()));
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -272,7 +331,7 @@ fn textured_triangle_readback() {
     });
     let instances=instance_buffer(&device,2);
     let live:crate::world::Instance=[[0.,0.,0.,2.],[0.,0.,0.,1.],[1.,1.,1.,3.],[1.,1.,1.,0.25],
-        [1.,0.,0.,1.],[0.,1.,0.,0.]];
+        [1.,0.,0.,1.],[0.,1.,0.,18.]];
     queue.write_buffer(&instances,0,bytemuck::cast_slice(&[crate::world::Instance::default(),live]));
     let size=w::Extent3d{width:4,height:4,depth_or_array_layers:1};
     let image=|format,usage| device.create_texture(&w::TextureDescriptor {

@@ -153,4 +153,6 @@
     <string name="wipe_wait">Clear requested</string>
     <string name="search_pref">Find a setting</string>
     <string name="disk_stats">Disk usage · Cache hits / lookups since launch</string>
+    <string name="cpu_skin">CPU skinning (compatibility)</string>
+    <string name="joint_edits">Allow worn meshes to change joints</string>
 </resources>

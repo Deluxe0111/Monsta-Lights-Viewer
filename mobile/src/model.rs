@@ -155,7 +155,13 @@ pub fn imported(faces: Vec<MeshFace>, skin: Option<SkinInfo>) -> Model {
         if !bind.is_empty() && !f.positions.is_empty() && f.weights.len()==f.positions.len() && f.joints.len()==f.positions.len() {
             rigged=true;
             for (j,w) in f.joints.iter().zip(&f.weights) {
-                skin.push(pack(j.map(|index|index.min((bind.len()-1) as u8)),*w));
+                let mut weights=*w;
+                for k in 0..4 {
+                    if j[k] as usize>=bind.len() || !weights[k].is_finite() || weights[k]<0. {
+                        weights[k]=0.;
+                    }
+                }
+                skin.push(pack(*j,weights));
             }
         }
         Face {skin,points:f.positions,uvs:f.uvs,normals:f.normals,indices:f.indices}
