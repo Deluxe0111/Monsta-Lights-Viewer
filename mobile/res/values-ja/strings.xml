@@ -167,7 +167,7 @@
     <string name="im_retry">チャットに再接続</string>
     <string name="im_groups">グループチャットを開始</string>
     <string name="new_im">近くの人にメッセージを送信</string>
-    <string-array name="radial"><item>タッチ</item><item>座る</item><item>立つ</item><item>調べる</item><item>中身</item><item>プロフィール</item><item>支払う</item><item>—</item><item>購入</item><item>—</item><item>外す</item><item>注視</item><item>UUIDコピー</item><item>IM</item></string-array>
+    <string-array name="radial"><item>タッチ</item><item>座る</item><item>立つ</item><item>調べる</item><item>中身</item><item>プロフィール</item><item>支払う</item><item>—</item><item>購入</item><item>—</item><item>外す</item><item>注視</item><item>UUIDコピー</item><item>IM</item><item>その他</item><item>取る</item><item>コピー取得</item><item>削除</item><item>戻る</item></string-array>
     <string-array name="name_modes"><item>表示名</item><item>表示名（ユーザー名）</item><item>ユーザー名</item></string-array>
     <string name="name_mode">チャットの名前</string>
     <string name="avatar_tags">ネームタグ</string>

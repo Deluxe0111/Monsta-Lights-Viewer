@@ -289,8 +289,9 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 }
                 agent = Some(login.agent_id);
                 state().menu.inbox.me=login.agent_id;
-                state().menu.ui.folder=aurora_net::inventory::parse_skeleton(&login.raw["inventory-skeleton"])
-                    .into_iter().find(|f|f.type_default==6).map(|f|f.id).unwrap_or_default();
+                let skeleton=aurora_net::inventory::parse_skeleton(&login.raw["inventory-skeleton"]);
+                state().menu.ui.folder=skeleton.iter().find(|f|f.type_default==6).map(|f|f.id).unwrap_or_default();
+                state().menu.ui.trash=skeleton.iter().find(|f|f.type_default==14).map(|f|f.id).unwrap_or_default();
                 running=None;
                 region = Some(login.region_handle());
                 let mut s = state();

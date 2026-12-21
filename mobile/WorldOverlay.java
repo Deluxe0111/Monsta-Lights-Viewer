@@ -126,12 +126,13 @@ final class WorldOverlay extends FrameLayout {
         if(wheel==null)return false;
         removeView(wheel);wheel=null;return true;
     }
-    private void showWheel(String[] f){
+    private void showWheel(String[] f){showWheel(f,false);}
+    private void showWheel(String[] f,boolean more){
         closeWheel();object=f[1];actor=f[2];
         boolean self=f[3].equals("1"),avatar=!NIL.equals(actor),body=actor.equals(object);
         wheel=new FrameLayout(host);wheel.setBackgroundColor(0x38000000);
         wheel.setOnClickListener(v->closeWheel());addView(wheel,new LayoutParams(-1,-1));
-        int[] options=!avatar?new int[]{0,1,2,3,4,6,8,11,12}:
+        int[] options=more?new int[]{15,16,17,12,18}:!avatar?new int[]{0,1,2,3,4,6,8,11,14}:
             body?(self?new int[]{5,2,12}:new int[]{5,13,11,12}):
             self?new int[]{0,3,4,10,2,12}:new int[]{0,3,5,13,11,12};
         String[] labels=getResources().getStringArray(R.array.radial);
@@ -146,7 +147,7 @@ final class WorldOverlay extends FrameLayout {
             TextView b=new TextView(host);b.setText(centre?str(android.R.string.cancel):labels[op]);
             b.setTextColor(centre?Color.WHITE:0xffaef7df);b.setGravity(Gravity.CENTER);b.setTextSize(13);
             b.setBackground(bg(centre?0xf0444857:0xfa182330,20));
-            b.setOnClickListener(v->{closeWheel();if(op>=0)choose(op);});
+            b.setOnClickListener(v->{closeWheel();if(op==14 || op==18)showWheel(f,op==14);else if(op>=0)choose(op);});
             wheel.addView(b,new LayoutParams(w,h));
             b.setX(cx-w/2f+(centre?0:(float)Math.sin(angle)*rx));
             b.setY(cy-h/2f-(centre?0:(float)Math.cos(angle)*ry));
@@ -166,11 +167,11 @@ final class WorldOverlay extends FrameLayout {
     private void choose(int op){
         final long id=token;
         if(op==12){
-            host.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("UUID",object));
+            host.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("UUID",object));
         }else if(op==13)host.openChat("d"+actor);
         else if(op==10)show(new AlertDialog.Builder(host).setMessage(R.string.detach_confirm)
             .setPositiveButton(android.R.string.ok,(d,k)->action(id,10,0)).setNegativeButton(android.R.string.cancel,null));
-        else if(action(id,op,0) && (op==3 || op==4 || op==5 || op==6 || op==8)){
+        else if(action(id,op,0) && (op==3 || op==4 || op==5 || op==6 || op==8 || op>=15)){
             String label=getResources().getStringArray(R.array.radial)[op];
             show(new AlertDialog.Builder(host).setTitle(label).setMessage(R.string.world_wait)
                 .setNegativeButton(android.R.string.cancel,null));
@@ -186,11 +187,16 @@ final class WorldOverlay extends FrameLayout {
                     }
                     String body=data.substring(prefix.length());
                     if(body.isEmpty() || (op==8 && body.equals("-1"))){pending.setMessage(str(R.string.world_empty));return;}
-                    if(op==6 || op==8){
+                    if(op>=15){
+                        pending.dismiss();
+                        show(new AlertDialog.Builder(host).setTitle(label).setMessage(body)
+                            .setPositiveButton(label,(d,k)->action(id,op+10,0))
+                            .setNegativeButton(android.R.string.cancel,null));
+                    }else if(op==6 || op==8){
                         pending.dismiss();
                         String[] parts=body.split("\t",-1);
                         if(op==6)prices(id,parts);
-                        else confirm(id,9,Integer.parseInt(parts[0]),parts[1]);
+                        else confirm(id,9,Integer.parseInt(parts[0]),parts[1]+"\n"+parts[2]);
                     }else pending.setMessage(body);
                 }
             },100);
@@ -214,7 +220,7 @@ final class WorldOverlay extends FrameLayout {
     }
     private void confirm(long id,int op,int amount,String name){
         String verb=getResources().getStringArray(R.array.radial)[op==7?6:8];
-        show(new AlertDialog.Builder(host).setTitle(verb+" · L$"+amount).setMessage(name+"\n"+object)
+        show(new AlertDialog.Builder(host).setTitle(verb+" · L$"+amount).setMessage(op==9?name:object)
             .setPositiveButton(verb+" L$"+amount,(d,k)->action(id,op,amount))
             .setNegativeButton(android.R.string.cancel,null));
     }

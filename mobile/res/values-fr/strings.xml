@@ -167,7 +167,7 @@
     <string name="im_retry">Rejoindre la discussion</string>
     <string name="im_groups">Discussions de groupe</string>
     <string name="new_im">Écrire à une personne à proximité</string>
-    <string-array name="radial"><item>Toucher</item><item>Asseoir</item><item>Se lever</item><item>Inspecter</item><item>Contenu</item><item>Profil</item><item>Payer</item><item>—</item><item>Acheter</item><item>—</item><item>Détacher</item><item>Centrer</item><item>Copier UUID</item><item>IM</item></string-array>
+    <string-array name="radial"><item>Toucher</item><item>Asseoir</item><item>Se lever</item><item>Inspecter</item><item>Contenu</item><item>Profil</item><item>Payer</item><item>—</item><item>Acheter</item><item>—</item><item>Détacher</item><item>Centrer</item><item>Copier UUID</item><item>IM</item><item>Plus</item><item>Prendre</item><item>Copie</item><item>Supprimer</item><item>Retour</item></string-array>
     <string-array name="name_modes"><item>Nom affiché</item><item>Nom affiché (identifiant)</item><item>Identifiant</item></string-array>
     <string name="name_mode">Noms du chat</string>
     <string name="avatar_tags">Noms des avatars</string>

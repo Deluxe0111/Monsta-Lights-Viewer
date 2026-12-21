@@ -3,7 +3,7 @@ use crate::{world::{World,Batch,Instance},menu::clean,scene::Vertex,session::sta
 use aurora_net::{AvatarNameData,TouchSurface,NetCommand,NetEvent,NetClient,control};
 use glam::{Vec2,Vec3,Quat,Mat4};
 use uuid::Uuid;
-use std::{collections::{HashMap,VecDeque},time::{Duration,Instant}};
+use std::{collections::{HashMap,VecDeque},time::Instant};
 
 #[derive(Default)]
 pub struct Names {
@@ -67,7 +67,10 @@ pub struct Ui {
     dialogs:VecDeque<Dialog>,
     serial:u64,
     pub focus:Option<Vec3>,
+    epoch:u64,
     pub folder:Uuid,
+    pub trash:Uuid,
+    derez:Option<(u64,Uuid,i32)>,
     pub group:Uuid,
     pub title:String,
     quote:Option<(u64,Uuid,u8,i32)>,
@@ -75,9 +78,10 @@ pub struct Ui {
 }
 impl Ui {
     pub fn reset_region(&mut self){
+        self.epoch=self.epoch.wrapping_add(1);
         self.pointer=None;self.selection=None;self.action=None;self.pending=None;
         self.tags.clear();self.bubbles.clear();self.dialogs.clear();self.wheel.clear();
-        self.reply.clear();self.focus=None;self.quote=None;self.prices.clear();
+        self.reply.clear();self.focus=None;self.quote=None;self.derez=None;self.prices.clear();
     }
     pub fn say(&mut self,id:Uuid,text:String){
         self.bubbles.retain(|_,(t,_)|t.elapsed().as_secs()<10);
@@ -162,12 +166,15 @@ impl Ui {
         let Some((serial,id,action))=self.pending else{return};
         let body=match event {
             NetEvent::AvatarProfile(p) if action==5 && p.id==id=>clean(&p.sl_about),
-            NetEvent::ObjectProperties(list) if action==3 || action==8=>{
+            NetEvent::ObjectProperties(list) if action==3 || action==8 || (15..=17).contains(&action)=>{
                 let Some(p)=list.iter().find(|p|p.object_id==id) else{return};
-                if action==8 {
+                if (15..=17).contains(&action) {
+                    self.derez=Some((serial,id,action));
+                    format!("{}\n{}",clean(&p.name),id)
+                }else if action==8 {
                     if (1..=3).contains(&p.sale_type) && p.sale_price>=0 && !self.folder.is_nil(){
                         self.quote=Some((serial,id,p.sale_type,p.sale_price));
-                        format!("{}\t{}",p.sale_price,clean(&p.name))
+                        format!("{}\t{}\t{}",p.sale_price,clean(&p.name),id)
                     }else{"-1".into()}
                 }else{format!("{}\n{}\n{}\n{}",clean(&p.name),clean(&p.description),p.owner_id,id)}
             }
@@ -199,7 +206,7 @@ impl Ui {
         }
         let root_id=world.nodes[&root].id;
         let surface=h.surface;
-        let target=if action==5 {h.actor} else if matches!(action,4|8|9){root_id}else{object};
+        let target=if action==5 {h.actor} else if matches!(action,4|8|9|15..=17|25..=27){root_id}else{object};
         let cmd=match action {
             0 if !n.avatar=>{
                 net.send(NetCommand::ObjectGrab{handle,local_id,offset:Vec3::ZERO,surface});
@@ -207,6 +214,18 @@ impl Ui {
             }
             1 if h.actor.is_nil()=>NetCommand::RequestSit{handle,target:object,offset:h.offset},
             2=>NetCommand::OneShotControl(control::STAND_UP),
+            15..=17 if h.actor.is_nil()=>NetCommand::RequestObjectProperties{handle,object:target},
+            25..=27 if h.actor.is_nil()=>{
+                if self.derez.take()!=Some((token,root_id,action-10)){return}
+                use aurora_net::build::{BuildCmd,derez};
+                let (destination,destination_id)=match action {
+                    25=>(derez::TAKE_INTO_AGENT_INVENTORY,self.folder),
+                    26=>(derez::ACQUIRE_TO_AGENT_INVENTORY,self.folder),
+                    _=>(derez::TRASH,self.trash)
+                };
+                if destination_id.is_nil(){return}
+                NetCommand::Build(BuildCmd::DeRez{handle,local_ids:vec![root],destination,destination_id,group_id:self.group})
+            }
             3|8=>NetCommand::RequestObjectProperties{handle,object:target},
             4=>NetCommand::RequestTaskInventory{handle,local_id:root,object:root_id},
             5 if !h.actor.is_nil()=>NetCommand::RequestProfile(h.actor),
@@ -226,7 +245,7 @@ impl Ui {
             11=>{self.focus=Some(surface.position);return}
             _=>return,
         };
-        if matches!(action,3..=6|8){self.pending=Some((token,target,action));}
+        if matches!(action,3..=6|8|15..=17){self.pending=Some((token,target,action));}
         net.send(cmd);
     }
 }
@@ -246,6 +265,7 @@ pub fn frame(scene:&Batch,matrix:Mat4,roots:&[(Vec3,Quat)],worn:&[Instance],bone
         if (0.0..=1.).contains(&x) && (0.0..=1.).contains(&y){ui.tags.push((i,x,y));}
     }
     let Some((serial,p,hold))=ui.pointer.take() else{return};
+    let epoch=ui.epoch;
     drop(s);
     let inv=matrix.inverse();
     let near=inv.project_point3(Vec3::new(2.*p.x-1.,1.-2.*p.y,1.));
@@ -266,7 +286,9 @@ pub fn frame(scene:&Batch,matrix:Mat4,roots:&[(Vec3,Quat)],worn:&[Instance],bone
         }
     }
     let mut s=state();
-    if s.phase!=3 || !s.scene.as_ref().is_some_and(|b|std::ptr::eq(b.as_ref(),scene)){return}
+    // Streaming can publish a new batch during a ray test. Revalidate the UUID
+    // against live nodes on dispatch and discard picks across region changes.
+    if s.phase!=3 || s.menu.ui.epoch!=epoch{return}
     let me=s.menu.inbox.me;
     let ui=&mut s.menu.ui;
     if ui.pointer.is_some(){return}
@@ -355,6 +377,27 @@ mod tests{
         let hit=intersect(Vec3::new(0.2,0.3,2.),-Vec3::Z,Vec3::ZERO,Vec3::X,Vec3::Y).unwrap();
         assert_eq!(hit,(2.,0.2,0.3));
         assert!(intersect(Vec3::ONE,-Vec3::Z,Vec3::ZERO,Vec3::X,Vec3::Y).is_none());
+    }
+    #[test]
+    fn pick_tracks_nearest_instance_and_face_coordinates(){
+        let mut scene=Batch::default();
+        scene.roots.push((Uuid::nil(),Vec3::new(8.,2.,1000.),Quat::IDENTITY));
+        let id=Uuid::from_u128(41);
+        scene.sources.push((id,7,0));
+        scene.sources.push((Uuid::from_u128(42),9,0));
+        let mut r=Ray{start:Vec3::new(0.25,0.25,3.),dir:-Vec3::Z,distance:32.,hit:None};
+        let vertices=[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]].map(|position|Vertex{
+            position,uv:[position[0],position[1]],colour:[1.;3],joints:[0;4],weights:[0;4]
+        });
+        let mut item=[[0.,0.,1.,1.],[0.,0.,0.,1.],[1.,1.,1.,0.],[1.;4],[1.,0.,0.,0.],[0.,-1.,1.,0.]];
+        r.face(&scene,1,item,&vertices,&[0,1,2],&[]);
+        item[0][2]=0.;
+        r.face(&scene,2,item,&vertices,&[0,1,2],&[]);
+        let h=r.hit.unwrap();
+        assert_eq!(h.object,id);
+        assert_eq!(h.surface.face,7);
+        assert_eq!(h.surface.position,Vec3::new(8.25,2.25,1001.));
+        assert_eq!(h.surface.uv,Vec3::new(0.25,0.25,0.));
     }
     #[test]
     fn stale_selections_and_dialog_replays_are_rejected(){
