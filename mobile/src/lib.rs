@@ -130,7 +130,8 @@ impl ApplicationHandler for Preview {
                 gpu.steps(steps,now);
                 let dt = self.last.replace(now).map_or(0., |t| (now - t).as_secs_f32());
                 let vp = self.camera.advance(dt, size.width as f32 / size.height as f32);
-                match gpu.draw(vp, self.camera.first,origin,self.camera.facing) {
+                let first=if self.camera.live {session::state().first}else{self.camera.first};
+                match gpu.draw(vp, first,origin,self.camera.facing) {
                     Ok(()) if self.camera.moving() || gpu.motion.moving() || gpu.travelling() => window.request_redraw(),
                     Ok(()) => self.last = None,
                     Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {

@@ -38,7 +38,7 @@ impl Menu {
             8=>self.inbox.tabs(),
             9=>self.inbox.available(),
             100..=163=>self.inbox.history((page-100) as usize),
-            1=>self.people.clone(),
+            1 if !self.rlv.has("shownearby")=>self.people.clone(),
             2=>self.chat.iter().filter(|(object,..)|!self.hide_objects || !object).map(|(_,id,name,msg)|format!("{}\t{}",self.inbox.names.label(*id,name),msg)).collect::<Vec<_>>().join("\n"),
             3=>{
                 let mut rows:Vec<_>=self.places.iter().map(|(id,(name,_))|format!("{name}\t{id}")).collect();

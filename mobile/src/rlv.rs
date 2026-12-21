@@ -12,7 +12,7 @@ const RESTRICTIONS:&[&str]=&[
     "sendchat","recvchat","recvchatfrom","recvemote","recvemotefrom","redirchat","rediremote",
     "chatnormal","chatshout","chatwhisper","sendchannel","sendchannel_except","emote",
     "sendim","sendimto","recvim","recvimfrom","startim","startimto","permissive","notify",
-    "detach","remattach","sit","unsit","sittp","tplm","tploc","tplocal","alwaysrun","buy","showloc","shownametags",
+    "detach","remattach","sit","unsit","sittp","tplm","tploc","tplocal","alwaysrun","buy","shownearby","showloc","shownametags",
     "touchall","touchworld","touchattach","touchattachself","touchattachother","touchthis","touchme",
     "fartouch","touchfar","setcam_avdistmin","setcam_avdistmax","camdistmin","camdistmax",
     "setoverlay","setoverlay_touch",
@@ -263,6 +263,7 @@ pub struct Rlva {
     rules:BTreeMap<Uuid,BTreeSet<Rule>>,
     lookups:HashMap<Uuid,(bool,u8)>,
     gc:Option<Instant>,
+    pub origin:Option<Vec3>,
     pub seated:bool,
     pub distances:HashMap<Uuid,f32>,
     pending_tp:Option<(Uuid,Uuid,Vec3,Vec3,Instant)>,
@@ -684,6 +685,7 @@ fn commands(option:&str,movement:bool)->String {
 impl Rlva {
     pub fn refresh(&mut self,world:&World,local:Option<u32>,origin:Vec3){
         if !self.enabled{return}
+        self.origin=Some(origin);
         self.seated=local.and_then(|k|world.nodes.get(&k)).is_some_and(|n|n.parent!=0);
         self.distances.clear();
         for (&key,n) in &world.nodes {
@@ -783,8 +785,8 @@ impl Rlva {
         let worn=|p:u8|local.is_some_and(|a|world.nodes.values().any(|n|n.parent==a && n.point==p && !n.avatar));
         Some(match c.behaviour.as_str(){
             // Protocol target and RLVa implementation number, not the APK build.
-            "version"=>"RestrainedLife viewer v3.4.3 (RLVa 2.4.2, Monsta mobile subset)".into(),
-            "versionnew"=>"RestrainedLove viewer v3.4.3 (RLVa 2.4.2, Monsta mobile subset)".into(),
+            "version"=>"RestrainedLife viewer v3.4.3 (RLVa 2.4.2) Monsta mobile subset".into(),
+            "versionnew"=>"RestrainedLove viewer v3.4.3 (RLVa 2.4.2) Monsta mobile subset".into(),
             "versionnum"=>match option{""=>"3040300","impl"=>"2040213",_=>""}.into(),
             "getcommand"=>commands(option,self.movement),
             "getstatus"=>self.status(Some(source),option),
@@ -835,7 +837,7 @@ impl Rlva {
                 else{
                     let Some((&key,_))=world.nodes.iter().find(|(_,n)|n.id==target && !n.avatar) else{return false};
                     let Some(p)=agent_position(&world.nodes,key) else{return false};
-                    let Some(at)=local.and_then(|id|agent_position(&world.nodes,id)) else{return false};
+                    let Some(at)=local.and_then(|id|agent_position(&world.nodes,id)).or(self.origin) else{return false};
                     if !self.can_sit(p.distance(at),source){return false}
                     NetCommand::RequestSit{handle,target,offset:Vec3::ZERO}
                 }
@@ -848,7 +850,7 @@ impl Rlva {
                         self.pending_tp=Some((*request,source,*position,*look_at,Instant::now()));
                     }
                     NetCommand::TeleportTo{handle:h,position,look_at}=>{
-                        let Some(at)=local.and_then(|id|agent_position(&world.nodes,id)) else{return false};
+                        let Some(at)=local.and_then(|id|agent_position(&world.nodes,id)).or(self.origin) else{return false};
                         if !self.can_tp(source,*h,*position,handle,at){return false}
                         if *look_at==Vec3::ZERO{*look_at=*position+Vec3::X;}
                     }
@@ -863,9 +865,15 @@ impl Rlva {
     }
     fn can_tp(&self,source:Uuid,to:u64,p:Vec3,handle:u64,origin:Vec3)->bool{
         if self.seated && self.has_except("unsit",source){return false}
-        let d=p.distance(origin);
-        if to==handle && d<=256. {d<=self.distance_limit("tplocal",0.,source)}
-        else {!self.has_except("tploc",source)}
+        let (x,y)=handle_to_origin(handle);
+        let (tx,ty)=handle_to_origin(to);
+        let delta=p-origin+Vec3::new((tx as f64-x as f64) as f32,(ty as f64-y as f64) as f32,0.);
+        if !delta.is_finite(){return false}
+        if delta.truncate().length_squared()<256.*256. {
+            let d=delta.length();
+            d<self.distance_limit("sittp",1.5,source)
+                && (!self.has_except("tplocal",source) || d<self.distance_limit("tplocal",1.5,source).min(256.))
+        }else{!self.has_except("tploc",source)}
     }
     pub fn resolved(&mut self,request:Uuid,target:u64,region:u64,origin:Vec3)->Option<NetCommand>{
         let (ticket,source,p,look,started)=self.pending_tp?;
@@ -897,6 +905,18 @@ impl Rlva {
                         }
                     }
                     ok
+                }
+                // MonstaCore probes on a negative llListen channel. ChatReply
+                // deliberately only supports positive channels. The grid's
+                // Chat command uses ScriptDialogReply for negative ones.
+                // Only fixed version strings may take this path.
+                Param::Reply(channel) if !c.strict && channel<0 && c.option.is_empty()
+                    && matches!(c.behaviour.as_str(),"versionnew"|"versionnum")=>{
+                    if let Some(message)=self.query(source,&c,world,local) {
+                        out.push(NetCommand::Chat{message,channel,chat_type:ChatType::Normal});
+                        self.replies=self.replies.saturating_add(1);
+                        true
+                    }else{false}
                 }
                 Param::Reply(channel) if !c.strict && channel>0 && channel!=i32::MAX=>{
                     if let Some(message)=self.query(source,&c,world,local){
@@ -1004,7 +1024,7 @@ fn destination(
 impl Rlva {
     pub fn crossing(&mut self){
         // A worn object can arrive after the new region's movement-complete.
-        self.lookups.clear();self.distances.clear();self.pending_tp=None;self.gc=None;
+        self.lookups.clear();self.distances.clear();self.pending_tp=None;self.gc=None;self.origin=None;self.seated=false;
     }
     pub fn overlay_data(&self)->String{
         let Some(frame)=self.overlays.first() else{return String::new()};
@@ -1049,6 +1069,15 @@ mod tests{
         assert!(matches!(&out[1],NetCommand::ChatReply{channel:13,message} if message.starts_with("RestrainedLove")));
         assert!(matches!(&out[2],NetCommand::ChatReply{channel:14,message} if message=="3040300"));
         assert!(matches!(&out[4],NetCommand::ChatReply{channel:16,message} if message.is_empty()));
+    }
+    #[test]
+    fn monstacore_dual_probe_uses_fixed_nonpublic_responses(){
+        let mut r=enabled();
+        let out=send(&mut r,1,"@sendchannel_sec=n,versionnew=-12457,versionnum=-12457,getstatus=-12457,versionnum=0");
+        assert_eq!(out.len(),2);
+        assert!(matches!(&out[0],NetCommand::Chat{channel:-12457,message,..}
+            if message.starts_with("RestrainedLove viewer v3.4.3 (RLVa 2.4.2)")));
+        assert!(matches!(&out[1],NetCommand::Chat{channel:-12457,message,..} if message=="3040300"));
     }
     #[test]
     fn rules_are_per_object_and_release_is_total(){
@@ -1100,8 +1129,21 @@ mod tests{
         send(&mut r,1,"@unsit=n");
         assert!(send(&mut r,2,"@unsit=force").is_empty());
         assert!(matches!(send(&mut r,1,"@unsit=force").as_slice(),[NetCommand::OneShotControl(control::STAND_UP)]));
+        assert!(send(&mut r,1,"@tpto:257/258/25=force").is_empty());
+        r.origin=Some(Vec3::new(5.,1.,2.));
         assert!(send(&mut r,1,"@tpto:nan/0/0=force").is_empty());
         assert!(matches!(send(&mut r,1,"@tpto:257/258/25=force").as_slice(),[NetCommand::TeleportTo{position,..}] if *position==Vec3::new(1.,2.,25.)));
+    }
+    #[test]
+    fn local_teleports_measure_height_and_neighbouring_regions(){
+        let mut r=enabled();
+        send(&mut r,1,"@tplocal:5=n");
+        let here=origin_to_handle(256,256);
+        let next=origin_to_handle(512,256);
+        let origin=Vec3::new(254.,100.,25.);
+        assert!(r.can_tp(Uuid::nil(),next,Vec3::new(1.,100.,25.),here,origin));
+        assert!(!r.can_tp(Uuid::nil(),next,Vec3::new(1.,100.,50.),here,origin));
+        assert!(!r.can_tp(Uuid::nil(),here,origin+Vec3::Z*10.,here,origin));
     }
     #[test]
     fn overlay_camera_and_garbage_collection(){

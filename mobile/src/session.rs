@@ -400,7 +400,13 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
             }
             NetEvent::Chat(mut c) => {
                 let me=agent.unwrap_or_default();
-                let result=state().menu.rlv.receive(&c,me,&world,local,region.unwrap_or_default());
+                let result={
+                    let mut s=state();
+                    let r=&mut s.menu.rlv;
+                    r.origin=position;
+                    r.seated=local.and_then(|k|world.nodes.get(&k)).is_some_and(|n|n.parent!=0);
+                    r.receive(&c,me,&world,local,region.unwrap_or_default())
+                };
                 if let Some(commands)=result{
                     for cmd in commands {net.send(cmd);}
                     crate::bridge::wake();

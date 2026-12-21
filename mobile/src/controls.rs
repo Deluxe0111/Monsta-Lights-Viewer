@@ -115,10 +115,11 @@ impl Camera {
     }
 
     pub fn advance(&mut self, seconds: f32, aspect: f32) -> Mat4 {
+        let requested_first=self.first;
         if self.live {
             let mut s=crate::session::state();
             if let Some(yaw)=s.menu.rlv.yaw.take(){self.facing=yaw;self.yaw=yaw;}
-            self.first=s.menu.rlv.allow_first(self.first);
+            self.first=s.menu.rlv.allow_first(requested_first);
             s.menu.rlv.camera=if self.first{0.}else{self.settings.boom_m()};
         }
         let gain=self.settings.pad_speed as f32/100.;
@@ -143,6 +144,7 @@ impl Camera {
         }
         let dir = (forward * self.pitch.cos()).extend(self.pitch.sin());
         let eye = if self.live { eye_offset(dir, self.first,self.settings) } else { self.position.extend(1.65) };
+        self.first=requested_first;
         let view = glam::camera::rh::view::look_at_mat4(eye, eye + dir, Vec3::Z);
         glam::camera::rh::proj::directx::perspective_infinite_reverse((self.settings.fov as f32).to_radians(), aspect, 0.07) * view
     }

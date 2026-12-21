@@ -541,6 +541,33 @@ mod tests {
         assert!(view(&mut w,0.).scenery.is_empty());
     }
     #[test]
+    fn rlv_child_locks_only_its_linkset_and_distance_uses_hit_point(){
+        use aurora_net::{ChatMessage,ChatSourceType,ChatType};
+        let mut w=World::default();
+        for (id,parent) in [(1u32,0),(2,1),(3,2),(4,1),(5,0)]{
+            let mut n=node(parent,Vec3::ZERO);
+            n.id=Uuid::from_u128(id as u128);
+            n.avatar=id==1;
+            n.point=if id==2 {5}else{0};
+            w.nodes.insert(id,n);
+        }
+        let me=w.nodes[&1].id;
+        let mut r=crate::rlv::Rlva::default();
+        r.enabled=true;
+        let mut chat=ChatMessage{source_id:w.nodes[&3].id,owner_id:me,from_name:"Child".into(),
+            source_type:ChatSourceType::Object,chat_type:ChatType::OwnerSay,position:Vec3::ZERO,
+            message:"@detach=n,fartouch:2=n,getattach:left hand=20".into()};
+        let replies=r.receive(&chat,me,&w,Some(1),1).unwrap();
+        assert!(matches!(&replies[0],aurora_net::NetCommand::ChatReply{channel:20,message} if message=="1"));
+        assert!(!r.action(&w,2,me,me,0.,10));
+        assert!(r.action(&w,4,me,me,0.,10));
+        assert!(!r.action(&w,5,Uuid::nil(),me,2.1,0));
+        assert!(r.action(&w,5,Uuid::nil(),me,1.9,0));
+        chat.message="@clear".into();
+        r.receive(&chat,me,&w,Some(1),1).unwrap();
+        assert!(r.action(&w,2,me,me,0.,10));
+    }
+    #[test]
     fn detail_protects_nearby_clothes_and_room() {
         assert_eq!(detail(23.,0.01,true,8.),2);
         assert_eq!(detail(23.,0.01,true,24.),3);
