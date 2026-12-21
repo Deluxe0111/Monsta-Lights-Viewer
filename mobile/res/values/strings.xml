@@ -155,4 +155,16 @@
     <string name="disk_stats">Disk usage · Cache hits / lookups since launch</string>
     <string name="cpu_skin">CPU skinning (compatibility)</string>
     <string name="joint_edits">Allow worn meshes to change joints</string>
+    <string name="local_tab">Local</string>
+    <string name="ims">IMs</string>
+    <string name="im_action">IM</string>
+    <string name="chat_you">You</string>
+    <string name="group_chat">Group</string>
+    <string name="im_hint">Write a message…</string>
+    <string name="im_empty">No messages yet.</string>
+    <string name="im_joining">Joining chat…</string>
+    <string name="im_closed">Chat closed.</string>
+    <string name="im_retry">Reconnect to chat</string>
+    <string name="im_groups">Start a group chat</string>
+    <string name="new_im">Message someone nearby</string>
 </resources>

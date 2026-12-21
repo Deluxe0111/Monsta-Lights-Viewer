@@ -13,8 +13,8 @@ import java.util.Locale;
 final class MenuPanel extends LinearLayout {
     private static final int INK=0xfff5f5ff, MUTED=0xffb1b8d3, TILE=0xff20253d, ACCENT=0xff81e4ce;
     private static final int[] TITLES={R.string.grid_title,R.string.people,R.string.near_chat,
-        R.string.landmarks,R.string.camera,R.string.region,R.string.settings};
-    private static final int[] TINT={0,0xff86e2d1,0xff9abfff,0xffffb991,0xffc5afff,0xff9edaf4,0xffef9fc9};
+        R.string.landmarks,R.string.camera,R.string.region,R.string.settings,R.string.ims,R.string.ims};
+    private static final int[] TINT={0,0xff86e2d1,0xff9abfff,0xffffb991,0xffc5afff,0xff9edaf4,0xffef9fc9,0xff89f0d6};
     private final ViewerActivity host;
     private final boolean second;
     private final Context c;
@@ -129,9 +129,9 @@ final class MenuPanel extends LinearLayout {
     private void grid() {
         content.removeAllViews();
         columns=getWidth()>=dp(405)?3:2;
-        for(int k=1;k<=6;k+=columns) {
+        for(int k=1;k<=7;k+=columns) {
             LinearLayout r=row();
-            for(int j=0;j<columns;j++)tile(k+j,r);
+            for(int j=0;j<columns && k+j<=7;j++)tile(k+j,r);
             content.addView(r,new LayoutParams(-1,-2,1));
         }
     }
@@ -142,10 +142,25 @@ final class MenuPanel extends LinearLayout {
     boolean back() {
         if(page==6 && (section!=0 || confirming)){settingsPage(confirming?section:0);return true;}
         if(selected!=null) {selected=null;rendered=null;tick();return true;}
+        if(page==8){open(7);return true;}
         if(page!=0){open(0);return true;}
         host.hideMenu();return true;
     }
+    private String destination=ChatDock.LOCAL;
+    void saveDraft(){
+        if(compose!=null && host.online()){
+            if(compose.length()==0)host.dock.drafts.remove(destination);
+            else host.dock.drafts.put(destination,compose.getText().toString());
+        }
+    }
+    void thread(String key){
+        if(ChatDock.LOCAL.equals(key)){open(2);return;}
+        if(!ViewerActivity.command(12,key)){Toast.makeText(c,R.string.rejected,Toast.LENGTH_SHORT).show();return;}
+        host.dock.select(key);
+        if(host.dock.tabs.containsKey(key))open(8);
+    }
     void open(int next) {
+        saveDraft();
         if(footer!=null) {
             if(compose!=null) {
                 c.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(compose.getWindowToken(),0);
@@ -161,7 +176,17 @@ final class MenuPanel extends LinearLayout {
         content.removeAllViews();scroll.scrollTo(0,0);
         if(page==0){grid();return;}
         if(!online && page!=6){notice(R.string.sign_hint);return;}
-        if(page==2) composer();
+        if(page==2 || page==8){
+            if(page==2)host.dock.select(ChatDock.LOCAL);
+            destination=host.dock.selected;
+            if(page==8){
+                ChatDock.Tab tab=host.dock.tabs.get(destination);
+                if(tab==null || ChatDock.LOCAL.equals(destination)){open(7);return;}
+                title.setText(tab.name);
+                back.setText(R.string.ims);
+            }
+            composer();
+        }
         if(page==3) ViewerActivity.command(3,"");
         tick();
     }
@@ -174,6 +199,9 @@ final class MenuPanel extends LinearLayout {
         compose.setTextSize(host.options.get(Options.Key.FONT));
         compose.setTextColor(INK);compose.setHintTextColor(MUTED);
         compose.setHint(str(R.string.say)+" · "+speechLabel(host.options.get(Options.Key.SPEECH)));compose.setSingleLine(true);
+        if(page==8)compose.setHint(R.string.im_hint);
+        compose.setText(host.dock.drafts.getOrDefault(destination,""));
+        compose.setSelection(compose.length());
         compose.setSaveEnabled(false);
         compose.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         compose.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
@@ -189,7 +217,8 @@ final class MenuPanel extends LinearLayout {
     private void send() {
         String text=compose.getText().toString().trim();
         if(text.isEmpty())return;
-        if(ViewerActivity.command(2,text))compose.setText("");
+        boolean ok=page==8?ViewerActivity.command(13,destination+"\t"+text):ViewerActivity.command(2,text);
+        if(ok){compose.setText("");host.dock.drafts.remove(destination);host.dock.refresh();tick();}
         else compose.setError(str(R.string.rejected));
     }
     private TextView diskStats;
@@ -204,6 +233,13 @@ final class MenuPanel extends LinearLayout {
         if(page==0 || (!online && page!=6))return;
         String data=page==6?"settings":page==4?String.valueOf(host.first):
             page==5?host.statusText()+"\n"+ViewerActivity.panel(5):ViewerActivity.panel(page);
+        ChatDock.Tab tab=host.dock.tabs.get(destination);
+        if(page==7)data=ViewerActivity.panel(8)+"\n--\n"+ViewerActivity.panel(9);
+        if(page==8){
+            if(tab==null){open(7);return;}
+            title.setText(tab.name);
+            data=tab.status+"\n"+host.dock.contents(destination);
+        }
         if(data==null || data.equals(rendered))return;
         boolean bottom=rendered==null || !scroll.canScrollVertically(1);
         rendered=data;content.removeAllViews();
@@ -212,23 +248,35 @@ final class MenuPanel extends LinearLayout {
                 line(label(c.getString(R.string.range_hint,Math.min(host.options.get(Options.Key.DRAW),host.options.get(Options.Key.PEOPLE_RANGE))),15,MUTED));
                 if(data.isEmpty())notice(R.string.nobody);
                 else for(String entry:data.split("\n")) {
-                    String[] pair=entry.split("\t",2);if(pair.length!=2)continue;
+                    String[] pair=entry.split("\t",3);if(pair.length!=3)continue;
                     LinearLayout r=row();r.setBackground(box(TILE));r.setMinimumHeight(dp(48));
                     r.addView(label(pair[0].isEmpty()?str(R.string.resident):pair[0],16,INK),new LayoutParams(0,-2,1));
-                    r.addView(label(pair[1]+" m",14,ACCENT));line(r);
+                    r.addView(label(pair[1]+" m",14,ACCENT));
+                    r.addView(button(R.string.im_action,v->thread("d"+pair[2])));line(r);
                 }
                 break;
+            case 7:inbox();break;
+            case 8:
             case 2:
-                if(data.isEmpty())notice(R.string.chat_empty);
+                if(page==8){
+                    data=data.substring(data.indexOf('\n')+1);
+                    boolean ready=tab.status==0;
+                    compose.setEnabled(ready);footer.getChildAt(1).setEnabled(ready);
+                    if(tab.status==1)notice(R.string.im_joining);
+                    if(tab.status==3)notice(R.string.im_closed);
+                    if(tab.status==4 || tab.status==2)line(button(R.string.im_retry,v->thread(destination)));
+                }
+                if(data.isEmpty())notice(page==8?R.string.im_empty:R.string.chat_empty);
                 else for(String entry:data.split("\n")) {
                     String[] pair=entry.split("\t",2);if(pair.length!=2)continue;
+                    if(pair[0].isEmpty())pair[0]=str(page==8?R.string.chat_you:R.string.resident);
                     TextView message=label("",host.options.get(Options.Key.FONT),INK);
                     message.setText(pair[0]+"  ",TextView.BufferType.SPANNABLE);
                     ((android.text.Spannable)message.getText()).setSpan(new android.text.style.ForegroundColorSpan(ACCENT),
                         0,pair[0].length()+1,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     message.append(pair[1]);line(message);
                 }
-                if(bottom && host.options.on(Options.Key.AUTOSCROLL))scroll.post(()->{if(page==2)scroll.scrollTo(0,content.getHeight());});
+                if(bottom && host.options.on(Options.Key.AUTOSCROLL))scroll.post(()->{if(page==2 || page==8)scroll.scrollTo(0,content.getHeight());});
                 break;
             case 3: landmarks(data);break;
             case 4:
@@ -393,6 +441,31 @@ final class MenuPanel extends LinearLayout {
         restore.setTextColor(0xffffb991);line(restore);
     }
 
+    private void inbox(){
+        line(button(R.string.new_im,v->open(1)));
+        for(ChatDock.Tab t:host.dock.tabs.values()){
+            if(ChatDock.LOCAL.equals(t.key))continue;
+            LinearLayout r=row();r.setMinimumHeight(dp(54));
+            Bitmap image=host.dock.image(t.image);
+            if(image!=null){
+                ImageView icon=new ImageView(c);icon.setImageBitmap(image);
+                r.addView(icon,new LayoutParams(dp(40),dp(40)));
+            }
+            r.addView(label(t.name,16,INK),new LayoutParams(0,-2,1));
+            r.addView(label(str(t.group()?R.string.group_chat:R.string.im_action),13,ACCENT));
+            interactive(r,v->thread(t.key));line(r);
+        }
+        String groups=ViewerActivity.panel(9);
+        if(groups!=null && !groups.isEmpty()){
+            notice(R.string.im_groups);
+            for(String entry:groups.split("\n")){
+                String[] pair=entry.split("\t",2);if(pair.length!=2)continue;
+                TextView item=label(pair[1],16,INK);item.setMinHeight(dp(48));
+                interactive(item,v->thread(pair[0]));line(item);
+            }
+        }
+    }
+
     private void landmarks(String data) {
         String[] rows=data.split("\n");
         if(rows.length==0)return;
@@ -446,6 +519,9 @@ final class MenuPanel extends LinearLayout {
                     c.drawRoundRect(3,9,33,30,5,5,pen);c.drawCircle(18,19,6,pen);c.drawLine(13,5,23,5,pen);break;
                 case 5:
                     c.drawCircle(18,18,14,pen);c.drawOval(11,4,25,32,pen);c.drawLine(4,18,32,18,pen);break;
+                case 7:
+                    c.drawRoundRect(3,6,33,30,5,5,pen);
+                    c.drawLine(4,9,18,20,pen);c.drawLine(18,20,32,9,pen);break;
                 case 6:
                     for(int y=8;y<=28;y+=10){int x=y==18?23:12;
                         c.drawLine(4,y,x-3,y,pen);c.drawCircle(x,y,3,pen);c.drawLine(x+3,y,32,y,pen);}

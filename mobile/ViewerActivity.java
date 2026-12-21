@@ -34,6 +34,15 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     }
     static native String panel(int page);
     static native boolean command(int kind,String value);
+    static native byte[] portrait(String id);
+    View world;
+    ChatDock dock;
+    boolean hasLower(){return lower!=null && lower.isShowing();}
+    void openChat(String key){
+        if(!online())return;
+        if(menu==null){hidden=false;attachScreen(true);}
+        if(menu!=null)menu.thread(key);
+    }
     private FrameLayout root;
     private LinearLayout bar;
     private MenuPanel menu;
@@ -123,6 +132,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         attachScreen(true);
     }
     private void detach(){
+        if(menu!=null)menu.saveDraft();
         reset();
         if(lower!=null){
             Presentation old=lower;
@@ -245,6 +255,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
                 chrome();
                 if (phase != 3) { first = false; view.setText(R.string.first); }
             }
+            dock.tick();
             if(menu!=null)menu.tick();
             main.postDelayed(this, 350);
         }
@@ -296,7 +307,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         FrameLayout layout = new FrameLayout(this);
         root=layout;
-        View world = new View(this);
+        world = new View(this);
         world.setOnTouchListener((v,e) -> {
             int a = e.getActionMasked();
             if (a == MotionEvent.ACTION_CANCEL) { reset(); return true; }
@@ -311,6 +322,8 @@ public final class ViewerActivity extends NativeActivity implements InputManager
             return true;
         });
         layout.addView(world);
+        dock=new ChatDock(this);
+        layout.addView(dock,new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START));
         bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(0xCE10162A);
@@ -423,7 +436,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         getSystemService(InputManager.class).unregisterInputDeviceListener(this);
         super.onPause();
     }
-    @Override protected void onStop() { logout(); super.onStop(); }
+    @Override protected void onStop() { dock.clear(); logout(); super.onStop(); }
     @Override protected void onDestroy() {
         if (form != null) form.dismiss();
         if (overlay != null) overlay.dismiss();

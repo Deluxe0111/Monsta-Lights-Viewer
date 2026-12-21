@@ -2,6 +2,7 @@ mod settings;
 mod disk;
 mod joint_overrides;
 mod menu;
+mod inbox;
 mod shape;
 mod motion;
 mod outfit;

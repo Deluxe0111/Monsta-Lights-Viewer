@@ -155,4 +155,16 @@
     <string name="disk_stats">使用量 · 起動後のヒット数 / 検索数</string>
     <string name="cpu_skin">CPU スキニング（互換モード）</string>
     <string name="joint_edits">装着メッシュによる関節変更を許可</string>
+    <string name="local_tab">近く</string>
+    <string name="ims">IM</string>
+    <string name="im_action">IM</string>
+    <string name="chat_you">自分</string>
+    <string name="group_chat">グループ</string>
+    <string name="im_hint">メッセージを入力…</string>
+    <string name="im_empty">まだメッセージはありません。</string>
+    <string name="im_joining">参加中…</string>
+    <string name="im_closed">チャットは終了しました。</string>
+    <string name="im_retry">チャットに再接続</string>
+    <string name="im_groups">グループチャットを開始</string>
+    <string name="new_im">近くの人にメッセージを送信</string>
 </resources>

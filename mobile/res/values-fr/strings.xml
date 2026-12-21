@@ -155,4 +155,16 @@
     <string name="disk_stats">Espace utilisé · Succès / lectures depuis le démarrage</string>
     <string name="cpu_skin">Déformation par le processeur (compatibilité)</string>
     <string name="joint_edits">Autoriser les maillages portés à déplacer les articulations</string>
+    <string name="local_tab">Local</string>
+    <string name="ims">Messages</string>
+    <string name="im_action">IM</string>
+    <string name="chat_you">Vous</string>
+    <string name="group_chat">Groupe</string>
+    <string name="im_hint">Écrire un message…</string>
+    <string name="im_empty">Aucun message pour le moment.</string>
+    <string name="im_joining">Connexion au chat…</string>
+    <string name="im_closed">Discussion fermée.</string>
+    <string name="im_retry">Rejoindre la discussion</string>
+    <string name="im_groups">Discussions de groupe</string>
+    <string name="new_im">Écrire à une personne à proximité</string>
 </resources>

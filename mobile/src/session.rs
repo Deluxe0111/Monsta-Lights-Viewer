@@ -111,6 +111,8 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
     let mut names: HashMap<u64,String> = HashMap::new();
     let mut outfit:Option<crate::outfit::Restore>=None;
     let mut world = crate::world::World::default();
+    let mut last_profile=Instant::now();
+    let mut requested_groups=false;
     let mut running=None;
     let mut last_yaw = f32::NAN;
     let mut last_origin=Vec3::ZERO;
@@ -148,6 +150,20 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     }
                     (std::mem::take(&mut m.commands),std::mem::take(&mut m.requested))
                 };
+                if last_profile.elapsed()>=Duration::from_millis(400){
+                    last_profile=Instant::now();
+                    let (request,pictures)={
+                        let mut s=state();
+                        (s.menu.inbox.next_profile(),s.menu.inbox.pictures())
+                    };
+                    if let Some(request)=request {net.send(request);}
+                    for id in pictures {
+                        if let Some(bytes)=world.images.portrait(&net,id){
+                            let mut s=state();
+                            if s.menu.inbox.icons.len()<128 {s.menu.inbox.icons.insert(id,bytes);}
+                        }
+                    }
+                }
                 for cmd in commands {
                     if matches!(cmd,NetCommand::TeleportLandmark(_)) {teleport=Instant::now();}
                     net.send(cmd);
@@ -263,6 +279,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                         .map(|f|crate::outfit::Restore::new(login.agent_id,f.id));
                 }
                 agent = Some(login.agent_id);
+                state().menu.inbox.me=login.agent_id;
                 running=None;
                 region = Some(login.region_handle());
                 let mut s = state();
@@ -307,6 +324,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 region = Some(handle);
                 world.stream.base = bases.get(&handle).cloned();
                 world.images.base = image_bases.get(&handle).cloned();
+                if !requested_groups {net.send(NetCommand::RequestGroups);requested_groups=true;}
                 position = Some(p);
                 speed=Vec3::ZERO; steps.clear(); moved=false;
                 let mut s = state();
@@ -328,6 +346,10 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 }
                 dirty=true;
             }
+            e @ (NetEvent::InstantMessage(_) | NetEvent::SessionInvite(_) | NetEvent::SessionStarted{..}
+                | NetEvent::SessionError{..} | NetEvent::SessionClosed{..} | NetEvent::ChatSessionReply{..}
+                | NetEvent::Groups(_) | NetEvent::GroupDropped(_) | NetEvent::AvatarProfile(_) | NetEvent::GroupProfile(_))
+                =>state().menu.inbox.event(e),
             NetEvent::Chat(c) => {
                 if matches!(c.chat_type,aurora_net::ChatType::Normal|aurora_net::ChatType::Shout|aurora_net::ChatType::Whisper|aurora_net::ChatType::Region) {
                     state().menu.receive(&c.from_name,&c.message,matches!(c.source_type,aurora_net::ChatSourceType::Object));

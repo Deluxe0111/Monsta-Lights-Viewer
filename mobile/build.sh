@@ -15,7 +15,7 @@ jar="$ANDROID_HOME/platforms/android-35/android.jar"
 mkdir -p out/{gen,classes,dex}
 "$tools/aapt2" compile --dir res -o out/resources.zip
 "$tools/aapt2" link -I "$jar" --manifest AndroidManifest.xml --java out/gen -o out/raw.apk out/resources.zip
-javac -encoding UTF-8 --release 8 -classpath "$jar" -d out/classes ViewerActivity.java MenuPanel.java Options.java out/gen/org/monstalights/preview/R.java
+javac -encoding UTF-8 --release 8 -classpath "$jar" -d out/classes ViewerActivity.java MenuPanel.java ChatDock.java Options.java out/gen/org/monstalights/preview/R.java
 "$tools/d8" --min-api 28 --lib "$jar" --output out/dex out/classes/org/monstalights/preview/*.class
 (cd out/dex && zip -q -0 ../raw.apk classes.dex)
 cargo test --lib
@@ -24,7 +24,7 @@ mkdir -p out/lib/arm64-v8a
 "$bin/llvm-strip" -o out/lib/arm64-v8a/libmonsta.so target/aarch64-linux-android/debug/libmonsta.so
 "$bin/llvm-nm" -D out/lib/arm64-v8a/libmonsta.so > out/symbols.txt
 grep ' T ANativeActivity_onCreate$' out/symbols.txt
-for method in input connect logout status panel command; do
+for method in input connect logout status panel command portrait; do
     grep " T Java_org_monstalights_preview_ViewerActivity_${method}$" out/symbols.txt
 done
 cd out

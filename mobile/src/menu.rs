@@ -5,13 +5,14 @@ use glam::Vec3;
 use std::collections::{HashMap,HashSet,VecDeque};
 use uuid::Uuid;
 
-fn clean(s:&str)->String {
+pub(crate) fn clean(s:&str)->String {
     s.chars().filter(|c|!c.is_control()).take(1024).collect()
 }
 
 #[derive(Default)]
 pub struct Menu {
     pub people:String,
+    pub inbox:crate::inbox::Inbox,
     pub location:String,
     chat:VecDeque<(bool,String)>,
     pub hide_objects:bool,
@@ -26,6 +27,9 @@ pub struct Menu {
 impl Menu {
     pub fn snapshot(&self,page:i32)->String {
         match page {
+            8=>self.inbox.tabs(),
+            9=>self.inbox.available(),
+            100..=163=>self.inbox.history((page-100) as usize),
             1=>self.people.clone(),
             2=>self.chat.iter().filter(|(object,_)|!self.hide_objects || !object).map(|(_,s)|s.as_str()).collect::<Vec<_>>().join("\n"),
             3=>{
@@ -40,6 +44,7 @@ impl Menu {
     pub fn command(&mut self,kind:i32,value:&str)->bool {
         if self.commands.len()>=8 {return false;}
         match kind {
+            12|13=>return self.inbox.command(kind,value,&self.people,&mut self.commands),
             9=>self.chat.clear(),
             2 if !value.trim().is_empty() && value.len()<=1023 && !value.chars().any(char::is_control)=>{
                 // Never accidentally speak a channel command in public.
@@ -98,12 +103,12 @@ pub fn nearby(world:&World,local:Option<u32>,origin:Vec3)->String {
         if let Some(p)=agent_position(&world.nodes,id) {
             let distance=origin.distance(p);
             if distance.is_finite() && distance<=world.settings.people_m() {
-                people.push((distance,clean(&n.name)));
+                people.push((distance,clean(&n.name),n.id));
             }
         }
     }
     people.sort_by(|a,b|a.0.total_cmp(&b.0));
-    people.into_iter().take(100).map(|(d,name)|format!("{name}\t{d:.0}")).collect::<Vec<_>>().join("\n")
+    people.into_iter().take(100).map(|(d,name,id)|format!("{name}\t{d:.0}\t{id}")).collect::<Vec<_>>().join("\n")
 }
 
 #[test]

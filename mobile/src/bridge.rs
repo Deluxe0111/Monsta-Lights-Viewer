@@ -116,3 +116,11 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_command(mut 
     }
     u8::from(s.phase==3 && s.menu.command(kind,&String::from(v)))
 }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_portrait(mut env:JNIEnv,_:JClass,key:JString)->jni::sys::jbyteArray {
+    let Ok(raw)=env.get_string(&key) else{return std::ptr::null_mut()};
+    let Ok(id)=uuid::Uuid::parse_str(&String::from(raw)) else{return std::ptr::null_mut()};
+    let data=session::state().menu.inbox.icons.get(&id).cloned();
+    data.and_then(|d|env.byte_array_from_slice(&d).ok()).map(|x|x.into_raw()).unwrap_or(std::ptr::null_mut())
+}
