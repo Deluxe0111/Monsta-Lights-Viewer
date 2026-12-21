@@ -1,4 +1,4 @@
-use crate::surface::{LAYERS, LEVELS, SIDE, Pixels};
+use crate::surface::{BANK,LAYERS, LEVELS, SIDE, Pixels};
 use crate::scene::{Vertex, plaza};
 use std::sync::Arc;
 use wgpu::{self as w, util::DeviceExt};
@@ -147,7 +147,7 @@ pub struct Gpu {
     last_pose:Option<std::time::Instant>,
     was_moving:bool,
     group: w::BindGroup,
-    textures: w::Texture,
+    textures: [w::Texture;2],
     uploaded: Vec<std::sync::Weak<Pixels>>,
     vertices: w::Buffer,
     count: u32,
@@ -242,10 +242,11 @@ impl Gpu {
         for (&slot,p) in &scene.used.layers {
             let last = &mut self.uploaded[slot as usize];
             if last.ptr_eq(&Arc::downgrade(p)) { continue; }
-            for (level,data) in p.0.iter().enumerate() {
+            let bank=slot as usize/BANK;
+            for (level,data) in p.0.iter().enumerate().skip(bank) {
                 let edge=SIDE >> level;
                 self.queue.write_texture(w::TexelCopyTextureInfo {
-                    texture:&self.textures,mip_level:level as u32,origin:w::Origin3d{x:0,y:0,z:slot},
+                    texture:&self.textures[bank],mip_level:(level-bank) as u32,origin:w::Origin3d{x:0,y:0,z:slot%BANK as u32},
                     aspect:w::TextureAspect::All,
                 },data,w::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(edge*4),rows_per_image:Some(edge)},
                 w::Extent3d {width:edge,height:edge,depth_or_array_layers:1});
@@ -361,7 +362,7 @@ impl Gpu {
         }
         if let Some(scene)=&self.cpu_scene && let Some(&(_,base,_))=scene.roots.first(){
             let now=Instant::now();
-            let heading=Quat::from_rotation_z(std::f32::consts::FRAC_PI_2-yaw);
+            let heading=scene.seat_rotation.unwrap_or_else(||Quat::from_rotation_z(std::f32::consts::FRAC_PI_2-yaw));
             let local=self.travel.get_mut(&Uuid::nil()).unwrap();
             local.update(origin.unwrap_or(base),Quat::IDENTITY,now);
             let eye=local.sample(now).0;
@@ -441,7 +442,7 @@ fn instance_buffer(device:&w::Device,n:usize)->w::Buffer {
     })
 }
 
-fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,w::Buffer,w::Texture,w::BindGroup,w::Buffer) {
+fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,w::Buffer,[w::Texture;2],w::BindGroup,w::Buffer) {
         let shader = device.create_shader_module(w::include_wgsl!("plaza.wgsl"));
         let pipeline = device.create_render_pipeline(&w::RenderPipelineDescriptor {
             label: Some("Mobile base colour"), layout: None,
@@ -473,14 +474,18 @@ fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,
             label: Some("Camera"), size: 64, mapped_at_creation: false,
             usage: w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
         });
-        let textures = device.create_texture(&w::TextureDescriptor {
+        let make_bank = |skip:u32| device.create_texture(&w::TextureDescriptor {
             label: Some("Colour layers"),
-            size: w::Extent3d {width:SIDE,height:SIDE,depth_or_array_layers:LAYERS as u32},
-            mip_level_count:LEVELS, sample_count:1, dimension:w::TextureDimension::D2,
+            size: w::Extent3d {width:SIDE>>skip,height:SIDE>>skip,depth_or_array_layers:BANK as u32},
+            mip_level_count:LEVELS-skip, sample_count:1, dimension:w::TextureDimension::D2,
             format:w::TextureFormat::Rgba8UnormSrgb,
             usage:w::TextureUsages::COPY_DST | w::TextureUsages::TEXTURE_BINDING, view_formats:&[],
         });
-        let view = textures.create_view(&w::TextureViewDescriptor {
+        let textures=[make_bank(0),make_bank(1)];
+        let view = textures[0].create_view(&w::TextureViewDescriptor {
+            dimension:Some(w::TextureViewDimension::D2Array),..Default::default()
+        });
+        let overflow = textures[1].create_view(&w::TextureViewDescriptor {
             dimension:Some(w::TextureViewDimension::D2Array),..Default::default()
         });
         let sampler = device.create_sampler(&w::SamplerDescriptor {
@@ -497,7 +502,8 @@ fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,
             entries: &[w::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() },
                 w::BindGroupEntry { binding:1,resource:w::BindingResource::TextureView(&view) },
                 w::BindGroupEntry { binding:2,resource:w::BindingResource::Sampler(&sampler) },
-                w::BindGroupEntry { binding:3,resource:bones.as_entire_binding() }],
+                w::BindGroupEntry { binding:3,resource:bones.as_entire_binding() },
+                w::BindGroupEntry { binding:4,resource:w::BindingResource::TextureView(&overflow) }],
         });
         (pipeline,camera,textures,group,bones)
 }
@@ -522,10 +528,10 @@ fn textured_triangle_readback() {
     queue.write_buffer(&camera,0,bytemuck::cast_slice(&glam::Mat4::IDENTITY.to_cols_array()));
     let expected=[22u8,177,95,255];
     queue.write_texture(w::TexelCopyTextureInfo {
-        texture:&textures,mip_level:0,origin:w::Origin3d{x:0,y:0,z:3},aspect:w::TextureAspect::All,
-    }, &expected.repeat((SIDE*SIDE) as usize),
-    w::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(SIDE*4),rows_per_image:Some(SIDE)},
-    w::Extent3d{width:SIDE,height:SIDE,depth_or_array_layers:1});
+        texture:&textures[1],mip_level:0,origin:w::Origin3d{x:0,y:0,z:3},aspect:w::TextureAspect::All,
+    }, &expected.repeat((SIDE*SIDE/4) as usize),
+    w::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(SIDE*2),rows_per_image:Some(SIDE/2)},
+    w::Extent3d{width:SIDE/2,height:SIDE/2,depth_or_array_layers:1});
     let vertices=[[-1.,-1.,0.6],[3.,-1.,0.6],[-1.,3.,0.6]].map(|position| Vertex {
         position,colour:[1.;3],uv:[0.5,0.5],joints:[0;4],weights:[0;4],
     });
@@ -553,7 +559,7 @@ fn textured_triangle_readback() {
         label:None,contents:bytemuck::cast_slice(&vertices),usage:w::BufferUsages::VERTEX,
     });
     let instances=instance_buffer(&device,2);
-    let live:crate::world::Instance=[[0.,0.,0.,2.],[0.,0.,0.,1.],[1.,1.,1.,3.],[1.,1.,1.,0.25],
+    let live:crate::world::Instance=[[0.,0.,0.,2.],[0.,0.,0.,1.],[1.,1.,1.,259.],[1.,1.,1.,0.25],
         [1.,0.,0.,1.],[0.,1.,0.,18.]];
     queue.write_buffer(&instances,0,bytemuck::cast_slice(&[crate::world::Instance::default(),live]));
     let size=w::Extent3d{width:4,height:4,depth_or_array_layers:1};

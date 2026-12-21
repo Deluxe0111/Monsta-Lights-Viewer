@@ -9,10 +9,11 @@ use uuid::Uuid;
 
 pub const SIDE:u32 = 256;
 pub const LEVELS:u32 = 9;
-pub const LAYERS:usize = 256;
+pub const BANK:usize = 256;
+pub const LAYERS:usize = BANK*2;
 const PREVIEW:u64 = 64*1024;
 const MAX_IMAGE:u64 = 4*1024*1024;
-const MAX_JOBS:usize = 10;
+const MAX_JOBS:usize = 16;
 
 // Shared baked-texture placeholders from scene/avatar.rs.
 pub const IMG_DEFAULT_AVATAR: Uuid = Uuid::from_u128(0xc228d1cf_4b5d_4ba8_84f4_899a0796aa97);
@@ -189,7 +190,7 @@ impl Images {
         }
         net.fetcher.request(FetchRequest {
             key:self.serial, url,
-            range:Some(ByteRange {start,end:Some(len-1)}),lane:Lane::Bulk,accept,priority,
+            range:Some(ByteRange {start,end:Some(len-1)}),lane:if bake {Lane::Urgent}else{Lane::Bulk},accept,priority,
         });
         self.jobs.insert(self.serial,Job{key,prefix,bake});
     }
@@ -289,6 +290,9 @@ impl Images {
     fn layer(&mut self,net:&NetClient,id:Uuid,used:&mut Used) -> u32 {
         if id.is_nil() || [BLANK_TEXTURE,DEFAULT_TEXTURE,IMG_DEFAULT_AVATAR,IMG_INVISIBLE].contains(&id) { return 0; }
         if used.wanted.len()>=(self.settings.maps as usize).min(LAYERS-1) && !used.wanted.contains(&id) { return 0; }
+        // Backed-off failures should not consume scarce visible map slots.
+        if self.retry.get(&Key::Texture(id)).is_some_and(|t|t.elapsed()<Duration::from_secs(60))
+            && !self.slots.contains_key(&id){return 0}
         used.wanted.insert(id);
         self.clock+=1;
         if let Some((n,p,t))=self.slots.get_mut(&id) {
@@ -333,15 +337,31 @@ impl Images {
         else if self.settings.pbr!=0 && let Some(o)=override_ {
             paint.apply_pending(o);
         }
+        let mut legacy=Paint::legacy(tf);
+        resolve_bake(&mut legacy,bakes);
+        resolve_bake(&mut paint,bakes);
+        if !paint.hidden {paint.layer=self.layer(net,paint.id,used);}
+        // A valid untextured PBR factor is intentional. Substitute diffuse only
+        // for a missing image, preserving the legacy UVs and alpha together.
+        if paint.pbr && !paint.hidden && paint.layer==0 && !paint.id.is_nil()
+            && paint.id!=BLANK_TEXTURE && !legacy.hidden && legacy.id!=paint.id {
+            let failed=self.retry.contains_key(&Key::Texture(paint.id));
+            if failed || self.slots.contains_key(&legacy.id){
+                legacy.layer=self.layer(net,legacy.id,used);
+                if legacy.layer!=0{return legacy}
+            }
+        }
+        paint
+    }
+}
+
+fn resolve_bake(paint:&mut Paint,bakes:Option<&TextureEntry>){
         if let Some((slot,_,_))=BAKES.iter().find(|v|v.2==paint.id) {
             paint.id=bakes.and_then(|te|te.faces.get(*slot)).map(|f|f.texture).unwrap_or_default();
             paint.hidden |= paint.id.is_nil() || paint.id==IMG_DEFAULT_AVATAR;
             paint.cutoff=paint.cutoff.max(0.5);
         }
         paint.hidden |= paint.id==IMG_INVISIBLE;
-        if !paint.hidden { paint.layer=self.layer(net,paint.id,used); }
-        paint
-    }
 }
 
 pub struct Paint {
@@ -464,6 +484,28 @@ mod tests {
         assert_eq!(p.colour,Vec3::splat(0.01));
         let tf=TextureFace{texture:IMG_INVISIBLE,..Default::default()};
         assert!(images.surface(&net,&mut used,tf,Some(Uuid::from_u128(20)),None,None).hidden);
+    }
+
+    #[test]
+    fn missing_base_uses_diffuse_then_recovers_without_overwriting_solid_pbr(){
+        let net=NetClient::new_mobile().unwrap();
+        let mut images=Images::default();
+        let mid=Uuid::from_u128(100);
+        let base=Uuid::from_u128(101);
+        let diffuse=Uuid::from_u128(102);
+        let tf=TextureFace{texture:diffuse,color:[0.5,0.3,0.2,1.],..Default::default()};
+        images.insert(diffuse,Pixels(vec![]));
+        images.materials.insert(mid,PbrMaterial{base_color_texture:Some(base),..Default::default()});
+        images.failed(Key::Texture(base),false);
+        let mut used=Used::default();
+        let p=images.surface(&net,&mut used,tf,Some(mid),None,None);
+        assert_eq!((p.layer,p.pbr,used.wanted.len()),(1,false,1));
+        images.insert(base,Pixels(vec![]));
+        let p=images.surface(&net,&mut used,tf,Some(mid),None,None);
+        assert_eq!((p.layer,p.pbr),(2,true));
+        images.materials.insert(mid,PbrMaterial::default());
+        let p=images.surface(&net,&mut used,tf,Some(mid),None,None);
+        assert!(p.pbr && p.layer==0);
     }
 
     #[test]

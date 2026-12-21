@@ -7,7 +7,7 @@ final class Options {
     enum Key {
         DRAW("draw",R.string.opt_draw,1,32,128,8,96," m",48,72),
         NEAR("near",R.string.opt_near,1,8,32,4,24," m",8,16),
-        MAPS("maps",R.string.opt_maps,1,63,255,32,255,"",95,159),
+        MAPS("maps",R.string.opt_maps,1,63,511,32,511,"",95,159),
         PBR("pbr",R.string.opt_pbr,1,0,1,1,1,"",1,1),
         FETCH("fetch",R.string.opt_fetch,1,4,16,2,14,"",6,10),
         AVATARS("avatars",R.string.opt_avatars,2,2,32,2,24,"",6,12),

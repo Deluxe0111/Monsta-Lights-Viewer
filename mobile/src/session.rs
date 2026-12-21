@@ -479,8 +479,8 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
             NetEvent::InventoryItems(items) => {
                 if let Some(r)=&mut outfit { for i in items { r.receive(i); } }
             }
-            NetEvent::AvatarAnimations {avatar,anims,..} => {
-                world.motions.update(avatar,anims);
+            NetEvent::AvatarAnimations {avatar,anims,sources} => {
+                world.motions.update(avatar,anims,&sources);
                 dirty=true;
             }
             NetEvent::Appearance(a) => {

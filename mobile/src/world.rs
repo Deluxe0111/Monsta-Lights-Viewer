@@ -86,6 +86,7 @@ pub type SkinRange=(std::ops::Range<usize>,std::ops::Range<usize>);
 pub struct Batch {
     cpu_skin:bool,
     pub skin_ranges:Vec<SkinRange>,
+    pub seat_rotation:Option<Quat>,
     pub roots:Vec<(Uuid,Vec3,Quat)>,
     pub wearers:Vec<usize>,
     pub anchors:HashMap<usize,(Vec3,Quat)>,
@@ -126,6 +127,18 @@ fn resolve(nodes:&HashMap<u32,Node>,id:u32,depth:u8) -> Option<(Pose,Option<(u32
     }
     let pose = base.child(n.position,n.rotation);
     Some((pose,if n.avatar { Some((id,pose)) } else { owner }))
+}
+
+// AnimationSourceList can name either the seat prim or its linkset root.
+fn seat(nodes:&HashMap<u32,Node>,avatar:&Node)->Option<(Uuid,Uuid)>{
+    if avatar.parent==0{return None}
+    let Some(part)=nodes.get(&avatar.parent) else{return Some((Uuid::nil(),Uuid::nil()))};
+    let mut root=part;
+    for _ in 0..12 {
+        let Some(next)=nodes.get(&root.parent) else{break};
+        root=next;
+    }
+    Some((part.id,root.id))
 }
 
 pub fn agent_position(nodes:&HashMap<u32,Node>,id:u32) -> Option<Vec3> {
@@ -354,7 +367,10 @@ impl World {
             queue.push(((priority,class),score,id,pose,owner,gap));
         }
         queue.sort_unstable_by(|a,b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
-        out.roots.push((Uuid::nil(),origin,body));
+        out.seat_rotation=local.filter(|id|self.nodes.get(id).is_some_and(|n|n.parent!=0))
+            .and_then(|id|resolve(&self.nodes,id,0)).map(|(pose,_)|pose.q)
+            .filter(|q|q.is_finite() && q.length_squared()>0.5).map(|q|q.normalize());
+        out.roots.push((Uuid::nil(),origin,out.seat_rotation.unwrap_or(body)));
         let bakes = |id:u32| self.nodes.get(&id).and_then(|avatar|
             self.appearances.get(&avatar.id).or(avatar.te.as_ref()).map(|te|te.as_ref()));
         let mut mine=(550_000,3_000_000);
@@ -368,7 +384,7 @@ impl World {
         let tag=|n:&Node|(n.id,crate::menu::clean(&n.name),crate::menu::clean(&n.title),(n.size.z*0.5).clamp(0.85,2.5)+0.18);
         out.tags.push(me.map(tag).unwrap_or_default());
         let (actor,base)=self.motions.actor(net,self.images.base.as_deref(),me.map_or(Uuid::nil(),|n|n.id),
-            origin,me.is_some_and(|n|n.parent!=0),&mut out.motion);
+            origin,me.and_then(|n|seat(&self.nodes,n)),&mut out.motion);
         if let Some(id)=local {actors.insert(id,actor);}
         let palette=out.motion.bind(actor,base.bind.clone(),Mat4::IDENTITY);
         let own = Surface {actor:Some(actor),hide:local.and_then(|id|masks.get(&id)).copied().unwrap_or_default(),palette,node:None,bakes:local.and_then(bakes),overrides:None,body:true,own:true,geometry:(Uuid::nil(),0)};
@@ -382,7 +398,7 @@ impl World {
                     out.avatars+=1;
                     if out.avatars<=self.settings.avatars as usize {
                         if let Some(te)=bakes(id) { self.images.register(n.id,te); }
-                        let (actor,base)=self.motions.actor(net,self.images.base.as_deref(),n.id,pose.p+origin,n.parent!=0,&mut out.motion);
+                        let (actor,base)=self.motions.actor(net,self.images.base.as_deref(),n.id,pose.p+origin,seat(&self.nodes,n),&mut out.motion);
                         actors.insert(id,actor);
                         let palette=out.motion.bind(actor,base.bind.clone(),Mat4::IDENTITY);
                         out.tags.push(tag(n));
@@ -574,6 +590,27 @@ mod tests {
         assert_eq!(detail(20.,2.,false,24.),3);
         assert_eq!(detail(24.,0.1,false,24.),3);
         assert_eq!(detail(60.,1.,false,24.),1);
+    }
+    #[test]
+    fn seated_local_uses_linkset_and_sit_target_even_when_orbiting(){
+        let net=NetClient::new_mobile().unwrap();
+        let mut w=World::default();
+        let mut chair=node(0,Vec3::ZERO);
+        chair.id=Uuid::from_u128(9);
+        chair.rotation=Quat::from_rotation_z(0.8);
+        let mut child=node(1,Vec3::ZERO);
+        child.id=Uuid::from_u128(10);
+        let mut me=node(2,Vec3::ZERO);
+        me.avatar=true;
+        me.rotation=Quat::from_rotation_z(0.3);
+        w.nodes.extend([(1,chair),(2,child),(3,me)]);
+        assert_eq!(seat(&w.nodes,&w.nodes[&3]),Some((Uuid::from_u128(10),Uuid::from_u128(9))));
+        for yaw in [0.,2.] {
+            let batch=w.build(&net,Vec3::ZERO,Some(3),yaw);
+            assert!(batch.seat_rotation.unwrap().angle_between(Quat::from_rotation_z(1.1))<0.001);
+        }
+        w.nodes.get_mut(&3).unwrap().parent=0;
+        assert!(w.build(&net,Vec3::ZERO,Some(3),0.).seat_rotation.is_none());
     }
     #[test]
     fn links_rotate_without_scaling_and_cycles_stop() {
