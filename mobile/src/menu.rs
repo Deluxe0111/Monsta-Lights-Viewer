@@ -11,6 +11,7 @@ pub(crate) fn clean(s:&str)->String {
 
 #[derive(Default)]
 pub struct Menu {
+    pub actions:crate::actions::Actions,
     pub people:String,
     pub inbox:crate::inbox::Inbox,
     pub location:String,
@@ -47,18 +48,25 @@ impl Menu {
             }
             5 if !self.rlv.has("showloc")=>self.location.clone(),
             14=>self.rlv.report(),
+            16..=20=>self.action_panel(page),
             _=>String::new(),
         }
     }
     pub fn command(&mut self,kind:i32,value:&str)->bool {
         if self.commands.len()>=8 {return false;}
         match kind {
+            30..=43=>return self.action_command(kind,value),
             12|13=>{
                 if self.rlv.enabled{
                     let key=value.split('\t').next().unwrap_or_default();
                     let Some(id)=key.get(1..).and_then(|s|Uuid::parse_str(s).ok()) else{return false};
                     if kind==13 && !self.rlv.allows_im("sendim",id){return false}
                     if kind==12 && !self.inbox.active(key) && !self.rlv.allows_im("startim",id){return false}
+                }
+                if kind==12 && let Some(id)=value.strip_prefix('d').and_then(|s|Uuid::parse_str(s).ok())
+                    && self.actions.friends.contains_key(&id){
+                    let name=self.inbox.names.label(id,&id.to_string());
+                    return self.inbox.command(kind,value,&format!("{name}\t0\t{id}"),&mut self.commands)
                 }
                 return self.inbox.command(kind,value,&self.people,&mut self.commands)
             }

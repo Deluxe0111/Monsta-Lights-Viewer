@@ -256,6 +256,8 @@ public final class ViewerActivity extends NativeActivity implements InputManager
                 chrome();
                 if (phase != 3) { first = false; view.setText(R.string.first); }
             }
+            String pending=online()?panel(18):"0";
+            menuButton.setText(getString(R.string.menu)+(pending.equals("0")?"":" · "+pending));
             dock.tick();
             if(menu!=null)menu.tick();
             main.postDelayed(this, 350);

@@ -3,6 +3,7 @@ mod rlv;
 mod settings;
 mod disk;
 mod joint_overrides;
+mod actions;
 mod menu;
 mod inbox;
 mod shape;

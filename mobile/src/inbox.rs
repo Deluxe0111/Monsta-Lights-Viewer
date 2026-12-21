@@ -29,7 +29,7 @@ impl Thread {
 pub struct Inbox {
     pub names:crate::interaction::Names,
     pub me:Uuid,
-    groups:HashMap<Uuid,(String,Uuid)>,
+    pub(crate) groups:HashMap<Uuid,(String,Uuid)>,
     threads:Vec<Thread>,
     pub icons:HashMap<Uuid,Vec<u8>>,
 }

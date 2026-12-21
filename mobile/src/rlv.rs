@@ -12,7 +12,7 @@ const RESTRICTIONS:&[&str]=&[
     "sendchat","recvchat","recvchatfrom","recvemote","recvemotefrom","redirchat","rediremote",
     "chatnormal","chatshout","chatwhisper","sendchannel","sendchannel_except","emote",
     "sendim","sendimto","recvim","recvimfrom","startim","startimto","permissive","notify",
-    "detach","remattach","sit","unsit","sittp","tplm","tploc","tplocal","alwaysrun","buy","shownearby","showloc","shownametags",
+    "fly","jump","tplure","tprequest","setgroup","detach","remattach","sit","unsit","sittp","tplm","tploc","tplocal","alwaysrun","buy","shownearby","showloc","shownametags",
     "touchall","touchworld","touchattach","touchattachself","touchattachother","touchthis","touchme",
     "fartouch","touchfar","setcam_avdistmin","setcam_avdistmax","camdistmin","camdistmax",
     "setoverlay","setoverlay_touch",
@@ -248,7 +248,7 @@ fn valid_option(c:&Command)->bool{
         "remattach"|"detach"=>c.option.is_empty() || point(&c.option).is_some(),
         "shownametags" if c.option.parse::<f32>().is_ok_and(|x|x.is_finite() && x>=0.)=>true,
         "recvim"|"sendim"|"startim" if im_range(&c.option).is_some()=>true,
-        "recvchat"|"recvemote"|"recvim"|"sendim"|"startim"|"shownametags"|"touchworld"|"touchattach"|"touchattachother"=>
+        "tplure"|"tprequest"|"recvchat"|"recvemote"|"recvim"|"sendim"|"startim"|"shownametags"|"touchworld"|"touchattach"|"touchattachother"=>
             c.option.is_empty() || Uuid::parse_str(&c.option).is_ok(),
         "sendchannel"|"sendchannel_except"=>c.option.is_empty() || c.option.parse::<i32>().is_ok_and(|v|v>0),
         "redirchat"|"rediremote"=>c.option.parse::<i32>().is_ok_and(|v|v>0 && v!=i32::MAX),
@@ -720,6 +720,12 @@ impl Rlva {
         match cmd{
             NetCommand::SendIm{to,..}|NetCommand::SendImDialog{to,dialog:17,..}=>self.allows_im("sendim",*to),
             NetCommand::SendImDialog{to,dialog:15,..}=>self.allows_im("startim",*to),
+            NetCommand::ActivateGroup(_)=>!self.has("setgroup"),
+            NetCommand::TeleportHome=>!self.has("tplm") && !self.has("tploc") && !(self.seated && self.has("unsit")),
+            NetCommand::OfferTeleport{to,..}=>!self.has("showloc") && to.iter().all(|id|self.allows_im("sendim",*id)),
+            NetCommand::SendImDialog{to,dialog:26|38,..}=>self.allows_im("sendim",*to) && self.allows_im("startim",*to),
+            NetCommand::OneShotControl(control::STAND_UP)=>!self.has("unsit"),
+            NetCommand::OneShotControl(control::SIT_ON_GROUND)=>!self.has("sit") && !(self.seated && self.has("unsit")),
             NetCommand::TeleportLandmark(_)=>!self.has("tplm") && !(self.seated && self.has("unsit")),
             NetCommand::Chat{channel,..} if *channel!=0=>self.allows_channel(*channel),
             _=>true

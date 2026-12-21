@@ -148,6 +148,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     let mut s=state();
                     let m=&mut s.menu;
                     if let (Some(handle),Some(me))=(region,agent) {
+                        m.rlv.seated=local.and_then(|k|world.nodes.get(&k)).is_some_and(|n|n.parent!=0);
                         m.ui.dispatch(&world,handle,me,&net,&m.rlv,origin);
                         if m.ui.focus.is_some(){crate::bridge::wake();}
                     }
@@ -173,6 +174,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                         let mut s=state();
                         let mut ids:Vec<_>=s.menu.inbox.speakers().collect();
                         ids.extend(s.menu.ui.bubbles.keys().copied());
+                        ids.extend(s.menu.actions.friends.keys().copied().take(1500));
                         if let Some(scene)=&s.scene {ids.extend(scene.tags.iter().map(|t|t.0));}
                         if let Some(cmd)=s.menu.inbox.names.request(ids.into_iter()){net.send(cmd);}
                         (s.menu.inbox.next_profile(),s.menu.inbox.pictures())
@@ -192,7 +194,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                         for send in sends {net.send(send);}
                         continue
                     }
-                    if matches!(cmd,NetCommand::TeleportLandmark(_)) {teleport=Instant::now();}
+                    if matches!(cmd,NetCommand::TeleportLandmark(_)|NetCommand::TeleportHome|NetCommand::AcceptLure{..}) {teleport=Instant::now();}
                     net.send(cmd);
                 }
                 if fetch && let Some(owner)=agent {
@@ -243,6 +245,11 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 world.images.settings=settings;
                 world.stream.settings=settings;
                 let mut c = controls(origin,input);
+                {
+                    let mut s=state();
+                    let blocked=s.menu.rlv.has("fly") || s.menu.rlv.seated;
+                    c.control_flags|=s.menu.actions.flags(blocked);
+                }
                 if running!=Some(settings.run) {
                     net.send(NetCommand::SetAlwaysRun(settings.run!=0));
                     running=Some(settings.run);
@@ -288,6 +295,12 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
             }
             continue;
         }
+        match &event {
+            NetEvent::InstantMessage(_)|NetEvent::FriendsOnline{..}|NetEvent::FriendshipTerminated(_)
+            |NetEvent::ScriptQuestion{..}|NetEvent::Balance(_)|NetEvent::MoneyTransaction{..}
+            |NetEvent::Alert{..}|NetEvent::TeleportFailed{..}=>state().menu.actions.event(&event),
+            _=>{}
+        }
         match event {
             NetEvent::LoginFailed { mfa_required, tos_required, critical_required, bad_credentials,
                                     previous_session, next_server, error } => {
@@ -308,6 +321,16 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 agent = Some(login.agent_id);
                 state().menu.inbox.me=login.agent_id;
                 let skeleton=aurora_net::inventory::parse_skeleton(&login.raw["inventory-skeleton"]);
+                {
+                    let mut s=state();
+                    let a=&mut s.menu.actions;
+                    a.agent_name=format!("{} {}",login.first_name,login.last_name);
+                    a.cards=skeleton.iter().find(|f|f.type_default==2).map(|f|f.id).unwrap_or_default();
+                    for b in login.raw["buddy-list"].as_array() {
+                        let id=b["buddy_id"].as_uuid();
+                        if !id.is_nil(){a.friends.insert(id,false);}
+                    }
+                }
                 state().menu.ui.folder=skeleton.iter().find(|f|f.type_default==6).map(|f|f.id).unwrap_or_default();
                 state().menu.ui.trash=skeleton.iter().find(|f|f.type_default==14).map(|f|f.id).unwrap_or_default();
                 running=None;
@@ -354,12 +377,13 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 region = Some(handle);
                 world.stream.base = bases.get(&handle).cloned();
                 world.images.base = image_bases.get(&handle).cloned();
-                if !requested_groups {net.send(NetCommand::RequestGroups);requested_groups=true;}
+                if !requested_groups {net.send(NetCommand::RequestGroups);net.send(NetCommand::RequestBalance);requested_groups=true;}
                 position = Some(p);
                 speed=Vec3::ZERO; steps.clear(); moved=false;
                 let mut s = state();
                 if s.stop { continue; }
                 s.menu.ui.reset_region();
+                s.menu.actions.crossing();
                 s.menu.rlv.crossing();
                 s.menu.teleport=0;
                 s.phase = 3;
