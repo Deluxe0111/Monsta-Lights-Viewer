@@ -1,4 +1,4 @@
-# Monsta Lights Android preview 0.12.0
+# Monsta Lights Android preview 0.12.1
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
@@ -85,7 +85,18 @@ is applied after arrival and on changes.
 | X | Switch first and third person |
 | Y | Local chat |
 | L1 | People |
-| R1 | Reset camera pitch |
+| R1 | Recentre behind the avatar and reset pitch |
+
+In third person, orbit with the right stick or drag the look side of the
+screen. The avatar should keep facing the same direction while stationary.
+Push the movement stick towards a point on screen to walk that way. The body
+turns towards travel. First person keeps body and view together. Check these
+controls after logging in, since the offline plaza has no player avatar.
+
+For a motion check, walk past a door frame, release the stick, then orbit
+through 360 degrees. Check for judder, overshoot and unexpected body turns.
+Repeat while watching a second wearer walking across the view. The first
+visit after an uninstall will also be downloading assets.
 
 Remap these under **Controls**. Extra choices include Landmarks, Settings,
 Region and Unassigned. Test with the main menu closed or with a secondary
