@@ -110,6 +110,7 @@ impl ApplicationHandler for Preview {
                 self.deadline=self.presented.and_then(|prev|state.settings.next_frame(prev,now));
                 if self.deadline.is_some(){ return; }
                 self.presented=Some(now);
+                let origin=state.origin;
                 self.camera.settings=state.settings;
                 if state.generation != self.revision {
                     self.revision = state.generation;
@@ -124,8 +125,8 @@ impl ApplicationHandler for Preview {
                 let now = Instant::now();
                 let dt = self.last.replace(now).map_or(0., |t| (now - t).as_secs_f32());
                 let vp = self.camera.advance(dt, size.width as f32 / size.height as f32);
-                match gpu.draw(vp, self.camera.first) {
-                    Ok(()) if self.camera.moving() || gpu.motion.moving() => window.request_redraw(),
+                match gpu.draw(vp, self.camera.first,origin,self.camera.yaw) {
+                    Ok(()) if self.camera.moving() || gpu.motion.moving() || gpu.travelling() => window.request_redraw(),
                     Ok(()) => self.last = None,
                     Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                         gpu.resize(size.width, size.height);

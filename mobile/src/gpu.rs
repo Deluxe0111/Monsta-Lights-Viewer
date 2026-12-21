@@ -4,7 +4,56 @@ use std::sync::Arc;
 use wgpu::{self as w, util::DeviceExt};
 use winit::window::Window;
 
+use glam::{Mat4,Quat,Vec3};
+use std::time::Instant;
+use uuid::Uuid;
+
+#[derive(Clone,Copy)]
+struct Travel {
+    from:Vec3, to:Vec3, facing:Quat, target:Quat, start:Instant, seconds:f32,
+}
+impl Travel {
+    fn new(p:Vec3,q:Quat,now:Instant)->Self{
+        Self{from:p,to:p,facing:q,target:q,start:now,seconds:0.}
+    }
+    fn sample(&self,now:Instant)->(Vec3,Quat){
+        let dt=now.saturating_duration_since(self.start).as_secs_f32();
+        if dt>=self.seconds {return (self.to,self.target)}
+        let t=dt/self.seconds;
+        (self.from.lerp(self.to,t),self.facing.slerp(self.target,t))
+    }
+    fn update(&mut self,p:Vec3,q:Quat,now:Instant){
+        if self.to==p && self.target==q {return}
+        let (old,r)=self.sample(now);
+        if old.distance_squared(p)>16. {
+            *self=Self::new(p,q,now);
+            return
+        }
+        let dt=now.saturating_duration_since(self.start).as_secs_f32();
+        *self=Self{from:old,to:p,facing:r,target:q,start:now,seconds:dt.clamp(0.05,0.22)};
+    }
+}
+
+fn place(mut item:crate::world::Instance,root:(Vec3,Quat),joint:Option<(Mat4,Vec3,Quat)>)->crate::world::Instance {
+    let mut p=Vec3::from_array([item[0][0],item[0][1],item[0][2]]);
+    let mut q=Quat::from_array(item[1]);
+    if let Some((m,offset,turn))=joint {
+        // Scale the point's offset only. A fitted wrist must never flatten the prop.
+        let (_,rotation,_)=m.to_scale_rotation_translation();
+        let r=if rotation.is_finite(){rotation.normalize()*turn}else{turn};
+        p=m.transform_point3(offset)+r*p;
+        q=r*q;
+        item[4][3]=0.;
+    }
+    item[0][..3].copy_from_slice(&(root.0+root.1*p).to_array());
+    item[1]=(root.1*q).normalize().to_array();
+    item
+}
+
 pub struct Gpu {
+    travel:std::collections::HashMap<Uuid,Travel>,
+    posed:Vec<Mat4>,
+    worn:Vec<crate::world::Instance>,
     surface: w::Surface<'static>,
     device: w::Device,
     queue: w::Queue,
@@ -87,7 +136,7 @@ impl Gpu {
             label: Some("Plaza"), contents: bytemuck::cast_slice(&mesh), usage: w::BufferUsages::VERTEX | w::BufferUsages::COPY_DST,
         });
         let instances=instance_buffer(&device,1);
-        Ok(Self { instances,cpu_scene:None,scratch:Vec::new(),last_pose:None,was_moving:false,
+        Ok(Self { travel:Default::default(),posed:Vec::new(),worn:Vec::new(),instances,cpu_scene:None,scratch:Vec::new(),last_pose:None,was_moving:false,
             surface, device, queue, config, depth: None, pipeline, camera, bones, motion:Default::default(),
             group, textures, uploaded:vec![std::sync::Weak::new();LAYERS], vertices, indices: None, indexed: None, count: mesh.len() as u32,
         })
@@ -108,7 +157,14 @@ impl Gpu {
             }
             *last=Arc::downgrade(p);
         }
+        let now=Instant::now();
+        let mut tracks=std::mem::take(&mut self.travel);
         self.replace(&scene.points);
+        for &(id,p,q) in &scene.roots {
+            let mut t=tracks.remove(&id).unwrap_or_else(||Travel::new(p,q,now));
+            if !id.is_nil(){t.update(p,q,now);}
+            self.travel.insert(id,t);
+        }
         self.motion=scene.motion.clone();
         self.indexed = Some(scene.draws.clone());
         if scene.indices.is_empty() { return; }
@@ -125,10 +181,11 @@ impl Gpu {
             }));
         }
         if let Some(b) = &self.indices { self.queue.write_buffer(b,0,data); }
-        if !scene.skin_ranges.is_empty(){ self.cpu_scene=Some(scene); }
+        self.cpu_scene=Some(scene);
     }
 
     pub fn replace(&mut self, data: &[Vertex]) {
+        self.travel.clear();
         self.cpu_scene=None;
         self.last_pose=None;
         self.motion=Default::default();
@@ -160,7 +217,11 @@ impl Gpu {
         }).create_view(&Default::default()));
     }
 
-    pub fn draw(&mut self, matrix: glam::Mat4, first:bool) -> Result<(), w::SurfaceError> {
+    pub fn travelling(&self)->bool {
+        self.travel.values().any(|v|v.start.elapsed().as_secs_f32()<v.seconds)
+    }
+
+    pub fn draw(&mut self, mut matrix: glam::Mat4, first:bool, origin:Option<Vec3>,yaw:f32) -> Result<(), w::SurfaceError> {
         let Some(depth) = &self.depth else { return Ok(()) };
         let frame = self.surface.get_current_texture()?;
         let view = frame.texture.create_view(&Default::default());
@@ -169,18 +230,40 @@ impl Gpu {
             // Update rigid anchors and weighted vertices from the same instant.
             let due=self.last_pose.is_none_or(|last|now.duration_since(last).as_micros()>=33_000);
             let moving=self.motion.moving();
-            if self.cpu_scene.is_none() || self.last_pose.is_none() || (moving && due) || (self.was_moving && !moving) {
+            if self.cpu_scene.as_ref().is_none_or(|s|s.skin_ranges.is_empty()) || self.last_pose.is_none() || (moving && due) || (self.was_moving && !moving) {
                 self.was_moving=moving;
                 let data=self.motion.matrices(now);
                 self.queue.write_buffer(&self.bones,0,bytemuck::cast_slice(&data));
                 if let Some(scene)=&self.cpu_scene {
-                    let matrices:Vec<_>=data.iter().map(glam::Mat4::from_cols_array).collect();
-                    upload_skin(scene,&matrices,&mut self.scratch,|start,points|{
+                    self.posed.clear();
+                    self.posed.extend(data.iter().map(Mat4::from_cols_array));
+                    upload_skin(scene,&self.posed,&mut self.scratch,|start,points|{
                         self.queue.write_buffer(&self.vertices,(start*std::mem::size_of::<Vertex>()) as u64,
                             bytemuck::cast_slice(points));
                     });
                     self.last_pose=Some(now);
                 }
+            }
+        }
+        if let Some(scene)=&self.cpu_scene && let Some(&(_,base,_))=scene.roots.first(){
+            let now=Instant::now();
+            let heading=Quat::from_rotation_z(std::f32::consts::FRAC_PI_2-yaw);
+            let local=self.travel.get_mut(&Uuid::nil()).unwrap();
+            local.update(origin.unwrap_or(base),Quat::IDENTITY,now);
+            let eye=local.sample(now).0;
+            matrix*=Mat4::from_translation(base-eye);
+            let roots:Vec<_>=scene.roots.iter().map(|(id,_,_)|{
+                if id.is_nil(){(eye-base,heading)}
+                else {let (p,q)=self.travel[id].sample(now);(p-base,q)}
+            }).collect();
+            self.worn.clear();
+            for (&i,&item) in scene.wearers.iter().zip(&scene.instances[1..]){
+                let slot=(-item[4][3]) as usize;
+                let joint=scene.anchors.get(&slot).and_then(|&(p,q)|self.posed.get(slot).map(|&m|(m,p,q)));
+                self.worn.push(place(item,roots[i],joint));
+            }
+            if !self.worn.is_empty(){
+                self.queue.write_buffer(&self.instances,std::mem::size_of::<crate::world::Instance>() as u64,bytemuck::cast_slice(&self.worn));
             }
         }
         self.queue.write_buffer(&self.camera, 0, bytemuck::cast_slice(&matrix.to_cols_array()));
@@ -377,4 +460,37 @@ fn textured_triangle_readback() {
     assert_eq!(&pixels[8..12],&[0,0,0,255]);
     assert_eq!(&pixels[..4],&[255;4]);
     for (actual,want) in pixels[12..16].iter().zip(expected) { assert!(actual.abs_diff(want)<=2,"pixel {:?}",&pixels[12..16]); }
+}
+
+#[test]
+fn movement_is_continuous_and_teleports_snap(){
+    use std::time::Duration;
+    let t=Instant::now();
+    let mut track=Travel::new(Vec3::ZERO,Quat::IDENTITY,t);
+    let arrival=t+Duration::from_millis(140);
+    track.update(Vec3::X,Quat::from_rotation_z(1.),arrival);
+    let mid=arrival+Duration::from_millis(70);
+    let (p,r)=track.sample(mid);
+    assert!((p.x-0.5).abs()<0.001);
+    assert!(r.angle_between(Quat::from_rotation_z(0.5))<0.002);
+    track.update(Vec3::X*2.,Quat::IDENTITY,mid);
+    assert_eq!(track.sample(mid).0,p);
+    track.update(Vec3::Y*12.,Quat::IDENTITY,mid);
+    assert_eq!(track.sample(mid).0,Vec3::Y*12.);
+}
+
+#[test]
+fn hand_attachment_inherits_rotation_without_squashing(){
+    let mut item=crate::world::Instance::default();
+    item[0]=[0.1,0.,0.,1.];
+    item[1]=Quat::IDENTITY.to_array();
+    item[2]=[0.3,0.1,0.05,7.];
+    item[4][3]=-3.;
+    let wrist=Mat4::from_scale_rotation_translation(Vec3::new(0.5,1.,2.),
+        Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),Vec3::Z);
+    let out=place(item,(Vec3::X*2.,Quat::IDENTITY),Some((wrist,Vec3::X*0.2,Quat::IDENTITY)));
+    assert!((out[0][1]-0.2).abs()<0.0001);
+    assert_eq!(out[0][0],2.);
+    assert_eq!(out[2],item[2]);
+    assert_eq!(out[4][3],0.);
 }

@@ -285,6 +285,23 @@ impl Images {
         } else { self.request(net,Key::Texture(id),Vec::new()); 0 }
     }
 
+    // LLVOAvatar::updateMeshVisibility: the worn surface consumes this bake.
+    pub fn body_mask(&self,te:Option<&TextureEntry>,materials:&[(u8,Uuid)],overrides:Option<&HashMap<u8,PbrOverride>>)->u8 {
+        let mut mask=0;
+        let mut mark=|id| {
+            if let Some(i)=BAKES[..3].iter().position(|x|x.2==id){mask|=1<<i;}
+        };
+        if let Some(te)=te {for f in &te.faces {mark(f.texture);}}
+        if self.settings.pbr!=0 {
+            for (face,id) in materials {
+                let mut m=self.materials.get(id).cloned().unwrap_or_default();
+                if let Some(o)=overrides.and_then(|v|v.get(face)){m.apply_override(o);}
+                if let Some(tex)=m.base_color_texture{mark(tex);}
+            }
+        }
+        mask
+    }
+
     pub fn surface(&mut self,net:&NetClient,used:&mut Used,tf:TextureFace,
         material:Option<Uuid>,override_:Option<&PbrOverride>,bakes:Option<&TextureEntry>) -> Paint {
         let mut paint=Paint::legacy(tf);
@@ -296,11 +313,17 @@ impl Images {
                 used.pbr+=1;
             } else {
                 self.request(net,Key::Material(id),Vec::new());
-                if paint.hidden { paint=Paint::legacy(TextureFace::default()); }
+                // Keep the legacy alpha until a real base or explicit override arrives.
+                if let Some(o)=override_ {paint.apply_pending(o);}
             }
         }
+        else if self.settings.pbr!=0 && let Some(o)=override_ {
+            paint.apply_pending(o);
+        }
         if let Some((slot,_,_))=BAKES.iter().find(|v|v.2==paint.id) {
-            paint.id=bakes.map(|te| te.face(*slot).texture).unwrap_or_default();
+            paint.id=bakes.and_then(|te|te.faces.get(*slot)).map(|f|f.texture).unwrap_or_default();
+            paint.hidden |= paint.id.is_nil() || paint.id==IMG_DEFAULT_AVATAR;
+            paint.cutoff=paint.cutoff.max(0.5);
         }
         paint.hidden |= paint.id==IMG_INVISIBLE;
         if !paint.hidden { paint.layer=self.layer(net,paint.id,used); }
@@ -327,6 +350,14 @@ impl Paint {
             layer:0, cutoff:0.25,id:tf.texture,pbr:false,rotation:tf.rotation.sin_cos(),transform:TextureTransform {
                 offset:[tf.offset_s,tf.offset_t],scale:[tf.scale_s,tf.scale_t],rotation:tf.rotation,
             }}
+    }
+
+    fn apply_pending(&mut self,o:&PbrOverride){
+        if o.base_color_factor.is_none() && o.textures[0].is_nil(){return}
+        let mut m=PbrMaterial::default();
+        if self.id!=IMG_INVISIBLE && !self.id.is_nil(){m.base_color_texture=Some(self.id);}
+        m.apply_override(o);
+        *self=Self::pbr(&m);
     }
 
     fn pbr(m:&PbrMaterial)->Self {
@@ -402,6 +433,24 @@ mod tests {
         }
         assert_eq!(used.layers.len(),1);
         assert_eq!(used.wanted.len(),1);
+    }
+
+    #[test]
+    fn worn_bakes_mask_only_matching_body_sections_and_respect_alpha(){
+        let net=NetClient::new_mobile().unwrap();
+        let mut images=Images::default();
+        let te=TextureEntry{faces:vec![TextureFace{texture:BAKES[1].2,..Default::default()}]};
+        assert_eq!(images.body_mask(Some(&te),&[],None),2);
+        let mut bakes=TextureEntry{faces:vec![TextureFace::default();11]};
+        bakes.faces[9].texture=IMG_INVISIBLE;
+        let mut used=Used::default();
+        let p=images.surface(&net,&mut used,te.faces[0],None,None,Some(&bakes));
+        assert!(p.hidden);
+        let ov=PbrOverride{base_color_factor:Some([0.01,0.01,0.01,1.]),..Default::default()};
+        let p=images.surface(&net,&mut used,TextureFace::default(),Some(Uuid::from_u128(19)),Some(&ov),None);
+        assert_eq!(p.colour,Vec3::splat(0.01));
+        let tf=TextureFace{texture:IMG_INVISIBLE,..Default::default()};
+        assert!(images.surface(&net,&mut used,tf,Some(Uuid::from_u128(20)),None,None).hidden);
     }
 
     #[test]

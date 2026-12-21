@@ -91,7 +91,7 @@ fn joint(name: &str) -> Option<Mat4> {
 }
 
 // Same attachment definitions as scene/avatar.rs. HUD points never enter the world.
-static ANCHORS: LazyLock<std::collections::HashMap<u8,(Vec3,Quat,usize)>> = LazyLock::new(|| {
+static ANCHORS: LazyLock<std::collections::HashMap<u8,(Vec3,Quat,usize,Vec3,Quat)>> = LazyLock::new(|| {
     let xml = include_str!("../../crates/aurora-viewer/assets/character/avatar_lad.xml");
     let mut out = std::collections::HashMap::new();
     for tag in xml.split("<attachment_point").skip(1) {
@@ -106,13 +106,17 @@ static ANCHORS: LazyLock<std::collections::HashMap<u8,(Vec3,Quat,usize)>> = Lazy
             Vec3::new(xyz.next().unwrap_or_default(),xyz.next().unwrap_or_default(),xyz.next().unwrap_or_default())
         };
         let (_,r,_) = m.to_scale_rotation_translation();
-        out.insert(id,(m.transform_point3(vector("position")),r * aurora_assets::skeleton::maya_q_xyz(vector("rotation")),bone));
+        // LLVOAvatar::initAttachmentPoints uses XYZ, not the skeleton's Maya convention.
+        let v=vector("rotation")*std::f32::consts::PI/180.;
+        let q=Quat::from_euler(glam::EulerRot::XYZ,v.x,v.y,v.z);
+        let p=vector("position");
+        out.insert(id,(m.transform_point3(p),r*q,bone,p,q));
     }
     out
 });
 
 pub fn anchor(point:u8) -> Option<(Vec3,Quat)> { ANCHORS.get(&point).map(|a|(a.0,a.1)) }
-pub fn anchor_bone(point:u8)->Option<usize> { ANCHORS.get(&point).map(|a|a.2) }
+pub fn bone_anchor(point:u8)->Option<(usize,Vec3,Quat)> { ANCHORS.get(&point).map(|a|(a.2,a.3,a.4)) }
 
 #[cfg(test)]
 pub static BODY: LazyLock<Model> = LazyLock::new(||body(&[]));

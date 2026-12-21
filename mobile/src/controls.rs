@@ -5,7 +5,7 @@ pub struct Camera {
     pub live: bool,
     pub first: bool,
     position: Vec2,
-    yaw: f32,
+    pub yaw: f32,
     pitch: f32,
     stick: Option<(u64, Vec2)>,
     look: Option<(u64, Vec2)>,

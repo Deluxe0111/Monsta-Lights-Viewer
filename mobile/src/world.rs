@@ -48,13 +48,16 @@ pub type Instance = [[f32;4];6];
 pub type Draw = (std::ops::Range<u32>,std::ops::Range<u32>,bool);
 // Body indices and prim cache indices can coincide in the same batch.
 // CPU-deformed geometry belongs to one palette, even for identical outfits.
-type Key = (bool,bool,Uuid,usize,usize,usize);
+type Key = (bool,bool,Uuid,usize,usize,usize,Option<usize>);
 pub type SkinRange=(std::ops::Range<usize>,std::ops::Range<usize>);
 
 #[derive(Default)]
 pub struct Batch {
     cpu_skin:bool,
     pub skin_ranges:Vec<SkinRange>,
+    pub roots:Vec<(Uuid,Vec3,Quat)>,
+    pub wearers:Vec<usize>,
+    pub anchors:HashMap<usize,(Vec3,Quat)>,
     pub motion:crate::motion::Frame,
     pub used: Used,
     pub cached: usize,
@@ -101,26 +104,49 @@ struct Surface<'a> {
     body: bool,
     palette:f32,
     own:bool,
+    actor:Option<usize>,
+    hide:u8,
     geometry:(Uuid,usize),
 }
 
 impl Batch {
+    // Like LLViewerJointAttachment::setupDrawable, keep each linked transform
+    // local to the attachment point. Region coordinates never enter this chain.
+    fn attach(&mut self,nodes:&HashMap<u32,Node>,id:u32,owner:u32,actor:usize)->Option<(Pose,usize)>{
+        let mut n=nodes.get(&id)?;
+        let mut link=Pose{p:n.position,q:n.rotation};
+        for _ in 0..12 {
+            if n.parent==owner {
+                let (joint,p,q)=model::bone_anchor(n.point)?;
+                let slot=self.motion.bind(actor,Arc::new(vec![(joint,Mat4::IDENTITY)]),Mat4::IDENTITY) as usize;
+                if slot==0{return None}
+                self.anchors.insert(slot,(p,q));
+                return Some((link,slot))
+            }
+            n=nodes.get(&n.parent)?;
+            link=Pose{p:n.position,q:n.rotation}.child(link.p,link.q);
+        }
+        None
+    }
     fn draw(&mut self, net:&NetClient, images:&mut Images, model:&Model, pose:Pose, scale:Vec3, look:&Surface, budget:&mut (usize,usize)) -> bool {
         let mut drawn=false;
         let scale = scale.clamp(Vec3::splat(0.001),Vec3::splat(256.));
         for (i,f) in model.faces.iter().enumerate() {
             if f.indices.is_empty() || self.work+f.indices.len()>30_000_000 { continue; }
+            if look.body && look.hide & (1<<i)!=0 {continue}
             let cpu=self.cpu_skin && look.palette>0.;
             let base_palette=if cpu {look.palette as usize} else {0};
-            let key=(look.own,look.body,look.geometry.0,look.geometry.1,i,base_palette);
+            let key=(look.own,look.body,look.geometry.0,look.geometry.1,i,base_palette,look.actor);
             if !self.groups.contains_key(&key) &&
                 (f.points.len()>budget.0 || f.indices.len()>budget.1 || self.groups.len()>=12288) { continue; }
             let mat = look.node.and_then(|n|n.materials.iter().find(|(face,_)| *face as usize==i).map(|x|x.1));
             let ov = look.overrides.and_then(|v|v.get(&(i as u8)));
             let paint = if look.body {
                 let mut tf=aurora_prim::TextureFace::default();
-                if let Some(te)=look.bakes { tf.texture=te.face(i+8).texture; }
-                images.surface(net,&mut self.used,tf,None,None,None)
+                if let Some(face)=look.bakes.and_then(|te|te.faces.get(i+8)) {tf=*face;}
+                let mut body=images.surface(net,&mut self.used,tf,None,None,None);
+                body.cutoff=0.5;
+                body
             } else if let Some(n)=look.node {
                 let tf=n.te.as_ref().map(|t|*t.face(i)).unwrap_or_default();
                 images.surface(net,&mut self.used,tf,mat,ov,look.bakes)
@@ -169,10 +195,11 @@ impl Batch {
         // Instance zero is reserved for the offline plaza.
         self.instances.push(Default::default());
         let mut groups:Vec<_>=self.groups.drain().collect();
-        groups.sort_unstable_by_key(|(_,g)|g.0.start);
-        for ((own,_,_,_,_,_),(indices,items)) in groups {
+        groups.sort_unstable_by_key(|(k,g)|(k.6.is_none(),g.0.start));
+        for ((own,_,_,_,_,_,actor),(indices,items)) in groups {
             if items.is_empty() { continue; }
             let start=self.instances.len() as u32;
+            if let Some(a)=actor {self.wearers.resize(self.wearers.len()+items.len(),a);}
             self.instances.extend(items);
             self.draws.push((indices,start..self.instances.len() as u32,own));
         }
@@ -207,6 +234,7 @@ impl World {
         self.stream.begin_view();
         let body = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2-yaw);
         let mut queue = Vec::new();
+        let mut masks=HashMap::<u32,u8>::new();
         for (&id,n) in &self.nodes {
             let Some((pose,owner)) = resolve(&self.nodes,id,0) else { continue };
             let own = owner.is_some_and(|(a,_)| Some(a)==local);
@@ -215,6 +243,9 @@ impl World {
             let radius=if owner.is_some() {2.} else {extent*0.87};
             if !distance.is_finite() || distance>(self.settings.draw as f32+radius).powi(2) { continue; }
             if !own && owner.is_some() && distance>(self.settings.avatar_range.min(self.settings.draw) as f32).powi(2) {continue;}
+            if !n.avatar && let Some((a,_))=owner {
+                *masks.entry(a).or_default()|=self.images.body_mask(n.te.as_deref(),&n.materials,self.overrides.get(&id));
+            }
             let forward=(pose.p-origin).dot(body*Vec3::X)+self.settings.boom_m();
             // Leave a wide margin for turning and the third-person boom.
             if owner.is_none() && distance>(near+radius).powi(2) && forward < -radius { continue; }
@@ -228,7 +259,7 @@ impl World {
             queue.push((priority,score,id,pose,owner));
         }
         queue.sort_unstable_by(|a,b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
-        let own_pose = Pose { p:Vec3::ZERO,q:body };
+        out.roots.push((Uuid::nil(),origin,body));
         let bakes = |id:u32| self.nodes.get(&id).and_then(|avatar|
             self.appearances.get(&avatar.id).or(avatar.te.as_ref()).map(|te|te.as_ref()));
         let mut mine=(550_000,3_000_000);
@@ -244,8 +275,8 @@ impl World {
             origin,me.is_some_and(|n|n.parent!=0),&mut out.motion);
         if let Some(id)=local {actors.insert(id,actor);}
         let palette=out.motion.bind(actor,base.bind.clone(),Mat4::IDENTITY);
-        let own = Surface {palette,node:None,bakes:local.and_then(bakes),overrides:None,body:true,own:true,geometry:(Uuid::nil(),0)};
-        out.draw(net,&mut self.images,&base,own_pose,Vec3::ONE,&own,&mut mine);
+        let own = Surface {actor:Some(actor),hide:local.and_then(|id|masks.get(&id)).copied().unwrap_or_default(),palette,node:None,bakes:local.and_then(bakes),overrides:None,body:true,own:true,geometry:(Uuid::nil(),0)};
+        out.draw(net,&mut self.images,&base,Pose::default(),Vec3::ONE,&own,&mut mine);
         let mut generated = 0;
         for (priority,_,id,mut pose,owner) in queue.into_iter().take(12000) {
             let n = &self.nodes[&id];
@@ -258,8 +289,9 @@ impl World {
                         let (actor,base)=self.motions.actor(net,self.images.base.as_deref(),n.id,pose.p+origin,n.parent!=0,&mut out.motion);
                         actors.insert(id,actor);
                         let palette=out.motion.bind(actor,base.bind.clone(),Mat4::IDENTITY);
-                        let other=Surface {palette,node:None,bakes:bakes(id),overrides:None,body:true,own:false,geometry:(Uuid::nil(),actor)};
-                        out.draw(net,&mut self.images,&base,pose,Vec3::ONE,&other,&mut others);
+                        out.roots.push((n.id,pose.p+origin,pose.q));
+                        let other=Surface {actor:Some(actor),hide:masks.get(&id).copied().unwrap_or_default(),palette,node:None,bakes:bakes(id),overrides:None,body:true,own:false,geometry:(Uuid::nil(),actor)};
+                        out.draw(net,&mut self.images,&base,Pose::default(),Vec3::ONE,&other,&mut others);
                         visible.push(id);
                     }
                 }
@@ -267,23 +299,10 @@ impl World {
             }
             if matches!(priority,2|4) && !owner.is_some_and(|(a,_)|visible.contains(&a)) { continue; }
             let budget=match priority {0=>&mut mine,2|4=>&mut others,_=>&mut room};
-            // A rigid linkset follows its attachment root. Compose the animated
-            // joint delta in scene space, retaining the object's local offsets.
-            let rigid=|frame:&mut crate::motion::Frame|->Option<f32>{
-                let (a,avatar)=owner?;
-                let actor=*actors.get(&a)?;
-                let mut root=n;
-                while root.parent!=a {root=self.nodes.get(&root.parent)?;}
-                let bone=model::anchor_bone(root.point)?;
-                let sk=model::skeleton();
-                let pelvis=sk.joints[crate::motion::RIG.pelvis].world_position();
-                let old=Mat4::from_rotation_translation(avatar.q,avatar.p-origin)
-                    *Mat4::from_translation(-pelvis)*model::rest_pose(sk,bone)*sk.joints[bone].world;
-                let target=if priority==0 {own_pose} else {Pose {p:avatar.p-origin,q:avatar.q}};
-                Some(-frame.bind(actor,Arc::new(vec![(bone,old.inverse())]),
-                    Mat4::from_rotation_translation(target.q,target.p)))
-            };
+            let wearer=owner.and_then(|(a,_)|actors.get(&a).copied());
+            if owner.is_some() && wearer.is_none(){continue}
             let mut look=Surface {
+                actor:wearer,hide:0,
                 palette:0.,
                 node:Some(n),bakes:owner.and_then(|(a,_)|bakes(a)),
                 overrides:self.overrides.get(&id),body:false,own:priority==0,
@@ -299,16 +318,17 @@ impl World {
                 look.geometry.1=level as usize;
                 out.cached+=1;
                 let drawn=if m.rigged && owner.is_some() {
-                    let (a,mut anchor) = owner.unwrap_or_default();
+                    let (a,_) = owner.unwrap_or_default();
                     let Some(&actor)=actors.get(&a) else {continue};
                     if self.settings.joint_edits!=0 && let Some(skin)=&m.overrides {out.motion.override_joints(actor,sculpt.texture,skin);}
                     look.palette=out.motion.bind(actor,m.bind.clone(),Mat4::IDENTITY);
                     if look.palette==0. {continue;}
-                    anchor.p-=origin;
-                    if priority==0 { anchor = own_pose; }
-                    out.draw(net,&mut self.images,m,anchor,Vec3::ONE,&look,budget)
+                    out.draw(net,&mut self.images,m,Pose::default(),Vec3::ONE,&look,budget)
                 } else {
-                    look.palette=rigid(&mut out.motion).unwrap_or_default();
+                    if let (Some(actor),Some((a,_)))=(wearer,owner){
+                    let Some((p,index))=out.attach(&self.nodes,id,a,actor) else{continue};
+                    pose=p;look.palette=-(index as f32);
+                }
                     out.draw(net,&mut self.images,m,pose,n.size,&look,budget)
                 };
                 if drawn { out.loaded+=1; }
@@ -320,7 +340,10 @@ impl World {
                     self.prims.push((n.volume,lod,model::prim(&n.volume,lod)));
                     self.prims.len()-1
                 };
-                look.palette=rigid(&mut out.motion).unwrap_or_default();
+                if let (Some(actor),Some((a,_)))=(wearer,owner){
+                    let Some((p,index))=out.attach(&self.nodes,id,a,actor) else{continue};
+                    pose=p;look.palette=-(index as f32);
+                }
                 look.geometry.1=index+1;
                 out.draw(net,&mut self.images,&self.prims[index].2,pose,n.size,&look,budget);
             }
@@ -409,7 +432,7 @@ mod tests {
                 skin:vec![[[0,1,2,255],[50,150,20,35]];3],indices:vec![0,1,2],
                 normals:vec![[0.,0.,1.];3],uvs:Vec::new()}],..Default::default()
         };
-        let look=Surface{node:None,bakes:None,overrides:None,body:false,own:false,
+        let look=Surface{actor:None,hide:0,node:None,bakes:None,overrides:None,body:false,own:false,
             palette:1.,geometry:(Uuid::from_u128(22),3)};
         for palette in [1.,3.] {
             let face=Surface{palette,..look};
@@ -432,6 +455,22 @@ mod tests {
             });
             assert_eq!(calls,1);
         }
+    }
+    #[test]
+    fn hand_link_chain_stays_local_at_high_altitude(){
+        let mut nodes=HashMap::new();
+        let mut wearer=node(0,Vec3::new(150.,82.,1056.));
+        wearer.avatar=true;
+        nodes.insert(1,wearer);
+        let mut prop=node(1,Vec3::X*0.1);
+        prop.point=6;
+        prop.rotation=Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        nodes.insert(2,prop);
+        nodes.insert(3,node(2,Vec3::X*0.04));
+        let mut batch=Batch::default();
+        let (link,slot)=batch.attach(&nodes,3,1,0).unwrap();
+        assert!(link.p.distance(Vec3::new(0.1,0.04,0.))<0.0001);
+        assert_eq!(batch.anchors[&slot].0,Vec3::new(0.,-0.08,-0.02));
     }
     #[test]
     fn hud_and_missing_parents_stay_out_of_world() {

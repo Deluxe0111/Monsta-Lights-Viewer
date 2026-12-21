@@ -48,11 +48,6 @@ fn rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
         }
         var world = offset.xyz + rotate(q,p * scale.xyz);
         var normal = rotate(q,local_n / scale.xyz);
-        if u.w < 0.0 {
-            let rigid = bones[u32(-u.w)];
-            world = (rigid*vec4<f32>(world,1.0)).xyz;
-            normal = (rigid*vec4<f32>(normal,0.0)).xyz;
-        }
         out.clip = view_projection * vec4<f32>(world,1.0);
         let n = normal * inverseSqrt(max(dot(normal,normal),0.0000000001));
         let light = 0.48 + 0.43 * max(dot(n,vec3<f32>(-0.45,-0.6,0.66)),0.0) + 0.09*n.z;

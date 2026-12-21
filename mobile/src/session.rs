@@ -11,6 +11,7 @@ pub struct State {
     pub stop: bool,
     pub generation: u64,
     pub scene: Option<std::sync::Arc<crate::world::Batch>>,
+    pub origin:Option<Vec3>,
     pub first: bool,
     pub loaded: usize,
     pub cached: usize,
@@ -37,6 +38,7 @@ pub fn start(req: LoginRequest, restore:bool) {
     s.menu.speech=s.settings.speech;
     s.phase = 1;
     s.first = false;
+    s.origin=None;
     s.loaded = 0;
     s.cached=0;
     s.textures=0;
@@ -172,7 +174,13 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                         }
                     }
                 }
-                let (input,first,settings) = { let s = state(); (s.input,s.first,s.settings) };
+                let (input,first,settings,changed) = {
+                    let mut s=state();
+                    let changed=s.origin!=Some(origin);
+                    s.origin=Some(origin);
+                    (s.input,s.first,s.settings,changed)
+                };
+                if changed {crate::bridge::wake();}
                 dirty |= world.settings!=settings;
                 world.settings=settings;
                 world.motions.basic=settings.basic!=0;
@@ -266,6 +274,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 world.stream.base = bases.get(&handle).cloned();
                 world.images.base = image_bases.get(&handle).cloned();
                 let mut s = state();
+                s.origin=None;
                 s.scene = Some(Default::default());
                 s.generation += 1;
                 crate::bridge::wake();
@@ -283,6 +292,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 s.menu.teleport=0;
                 s.phase = 3;
                 s.region = names.get(&handle).cloned().unwrap_or_default();
+                s.origin=None;
                 s.scene = Some(Default::default());
                 s.generation += 1;
                 crate::bridge::wake();
@@ -348,6 +358,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     if let Some(item) = world.nodes.get_mut(&u.local_id) {
                         item.position = u.position;
                         item.rotation = u.rotation;
+                        if !item.avatar && u.state!=0 {item.point=u.state.rotate_left(4);}
                         if let Some(te) = u.texture_entry { item.te = Some(te); }
                         dirty = true;
                     }
