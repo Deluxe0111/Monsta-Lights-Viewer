@@ -1,4 +1,4 @@
-# Monsta Lights Android preview 0.13.0
+# Monsta Lights Android preview 0.13.1
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
@@ -199,6 +199,13 @@ The counters cover this app process, including earlier logins.
    then turn around. The default 96 metre request is a ceiling for object centres
    before accounting for object size. Simulator interest, geometry limits
    and texture availability can reduce actual coverage.
+   For a repeatable streaming check, set draw distance to 32 metres. Approach
+   a small stationary object from 45 metres, then back out to 45 and return.
+   The object should leave the view outside 32 metres and reuse its geometry
+   on return. Repeat past 64 metres, where reuse is no longer reserved.
+   Compare frame pacing on both passes and check that deleted objects stay gone.
+   Offscreen retention is best effort under memory pressure. Textures,
+   animated avatars and attachments keep their existing budgets.
 6. Check that movement stops when the stick is released. Tap **Log out** and
    verify the plaza returns. Moving the app to the background requests logout.
    If reconnecting too quickly, wait for the previous session to close.
