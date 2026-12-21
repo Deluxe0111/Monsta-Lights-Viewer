@@ -1,4 +1,4 @@
-# Monsta Lights Android preview 0.13.2
+# Monsta Lights Android preview 0.14.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
@@ -47,6 +47,34 @@ login, stick input while using the panel, and unplugging a secondary screen.
   in place. Test travel only to a familiar destination.
 - **Camera** selects first or third person. **Region** shows coordinates
   and streaming counters. **Settings** also toggles the status counters.
+
+### Interacting with the world
+
+Tap a visible object to touch it. Drag to walk or orbit as before. Hold still
+until the action wheel appears, lift, then tap an action. Tap the centre or
+outside to cancel. The wheel stays on the 3D screen on dual-display devices.
+Use Touch, Sit, Stand, Inspect, Contents, Pay, Buy or Focus on scenery. More
+has Copy UUID, Take, Take copy and Delete. Object inspection shows name,
+description, owner UUID and object UUID. Contents is a read-only listing.
+Pay and Buy can spend real L$ after confirmation. Take and Delete can remove
+a whole linked object. The simulator enforces permissions. Use a disposable
+object for testing and cancel spending or removal prompts during a smoke test.
+
+Hold on a resident for Profile or IM. Attachments support object touches and
+additional wearer actions. Detaching your own attachment requires confirmation.
+Script dialogs and text prompts preserve their simulator, channel and button
+index. Check a multi-button panel and compare its response to the desktop
+viewer. Test dragging across the panel, holding to cancel, and rotating the
+device. No cancelled gesture should send a touch.
+
+Under chat settings, choose display names (default), display names with
+usernames or usernames. The choice applies to local and IM history. Until
+the name service replies the legacy name is used. Name tags show both names
+and the active group title when supplied. Switch tags, titles or local chat
+bubbles independently. Only the latest public avatar message appears above
+its speaker for ten seconds. Check with another resident that object output,
+IMs and numeric channel commands stay out of the bubbles. Tags are screen
+overlays and may overlap or appear through walls.
 
 ### World chat overlay
 
