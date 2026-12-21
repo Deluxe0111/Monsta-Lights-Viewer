@@ -1,4 +1,4 @@
-# Monsta Lights Android preview 0.11.1
+# Monsta Lights Android preview 0.12.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
@@ -148,6 +148,12 @@ The counters cover this app process, including earlier logins.
    then restore CPU skinning before testing mesh joint changes. Compare the same
    two outfits at the same location. These controls affect local rendering only.
    Animation constraints and facial expression morphs are still pending.
+   With a mesh body using Bakes on Mesh, check for classic skin protruding
+   through the shoes, hands or sleeves. Compare a dark PBR garment after
+   textures load. Check a rigid hand attachment during a turn and a walk,
+   including linked pieces. Walk past a fixed doorway while watching a second
+   avatar move. The camera and wearer should travel together between updates.
+   Check that a long teleport snaps to the destination.
    Clothing can clip. Colour maps are limited to 256 pixels with simple
    lighting and alpha cutouts. Turn a full circle within 24 metres of the centre and check for missing
    attachments and objects. Walk towards a distant chair to check that
