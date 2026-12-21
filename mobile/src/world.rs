@@ -44,6 +44,29 @@ fn detail(distance:f32,extent:f32,worn:bool,near:f32)->u8 {
     else if (worn && distance<=48.) || extent*6.>=distance {2}
     else {1}
 }
+// Use the closest point on the oriented bounds. A long wall can run
+// alongside the camera even when its centre is in the next room.
+fn surface_distance(delta:Vec3,rotation:Quat,size:Vec3)->f32 {
+    ((rotation.conjugate()*delta).abs()-size.abs()*0.5).max(Vec3::ZERO).length()
+}
+
+// Reserve first choice of the room budget for broad panels and building
+// shells. Use stable bands so turning or taking a step does not reorder
+// the entire room. SL has no semantic "wall" flag.
+fn room_rank(size:Vec3,gap:f32,resident:bool)->(u8,f32) {
+    let mut sides=size.abs().to_array();
+    sides.sort_unstable_by(f32::total_cmp);
+    let [thin,width,length]=sides;
+    let panel=length>=1.8 && width>=0.65 && thin<=width*0.45;
+    let shell=length>=4. && width>=1.5;
+    let class=if panel || shell {0} else if length>=1.8 || width>=0.8 {1} else {2};
+    let distance=(gap-if resident {2.} else {0.}).max(0.);
+    let score=if class==0 {(distance/4.).floor()} else {
+        (distance*distance/(1.+length.min(3.))).floor()
+    };
+    (class,score)
+}
+
 pub type Instance = [[f32;4];6];
 pub type Draw = (std::ops::Range<u32>,std::ops::Range<u32>,bool);
 // Body indices and prim cache indices can coincide in the same batch.
@@ -137,6 +160,24 @@ impl Batch {
         }
         None
     }
+    // Count unique geometry once, but charge every instance for triangle work.
+    fn fits(&self,asset:Uuid,lod:u8,m:&Model,budget:(usize,usize))->bool {
+        let (mut points,mut indices)=budget;
+        let mut groups=self.groups.len();
+        let mut work=self.work;
+        for (face,f) in m.faces.iter().enumerate() {
+            if f.indices.is_empty(){continue}
+            work+=f.indices.len();
+            if work>30_000_000{return false}
+            if self.groups.contains_key(&(false,false,asset,lod as usize,face,0,None)){continue}
+            groups+=1;
+            if groups>12288 || f.points.len()>points || f.indices.len()>indices{return false}
+            points-=f.points.len();
+            indices-=f.indices.len();
+        }
+        work>self.work
+    }
+
     fn draw(&mut self, net:&NetClient, images:&mut Images, model:&Model, pose:Pose, scale:Vec3, look:&Surface, budget:&mut (usize,usize)) -> bool {
         let mut drawn=false;
         let scale = scale.clamp(Vec3::splat(0.001),Vec3::splat(256.));
@@ -261,6 +302,10 @@ impl World {
     }
 
     pub fn build(&mut self,net:&NetClient,origin:Vec3,local:Option<u32>,yaw:f32) -> Batch {
+        self.build_with_budget(net,origin,local,yaw,(1_600_000,8_500_000))
+    }
+
+    fn build_with_budget(&mut self,net:&NetClient,origin:Vec3,local:Option<u32>,yaw:f32,mut room:(usize,usize)) -> Batch {
         let mut previous=std::mem::take(&mut self.residents);
         let mut out = Batch{scenery:std::mem::take(&mut self.scenery),cpu_skin:self.settings.cpu_skin!=0,..Default::default()};
         let near=self.settings.near as f32;
@@ -287,16 +332,20 @@ impl World {
                 *masks.entry(a).or_default()|=self.images.body_mask(n.te.as_deref(),&n.materials,self.overrides.get(&id));
             }
             let forward=(pose.p-origin).dot(body*Vec3::X)+self.settings.boom_m();
-            // Leave a wide margin for turning and the third-person boom.
-            if owner.is_none() && distance>(near+radius).powi(2) && forward < -radius { continue; }
+            let gap=if owner.is_none(){surface_distance(pose.p-origin,pose.q,n.size)}else{distance.sqrt()};
+            // Keep the surrounding room eligible in all directions.
+            let in_room=owner.is_none() && (gap<=near || distance<=(near+radius).powi(2));
+            if owner.is_none() && !in_room && forward < -radius { continue; }
             let priority=if own {0} else if n.avatar {1} else if owner.is_some() && distance<=near*near {2}
-                else if owner.is_none() && distance<=(near+radius).powi(2) {3}
+                else if in_room {3}
                 else if owner.is_some() {4} else {5};
-            let score=if owner.is_some() {distance} else if priority==3 {distance/(1.+extent.min(3.))} else {
+            let (class,score)=if owner.is_some() {(0,distance)} else if in_room {
+                room_rank(n.size,gap,self.residents.contains_key(&id))
+            } else {
                 let peripheral=forward+radius<distance.sqrt()*0.44;
-                (1.+distance)/(extent*extent)*if peripheral {12.} else {1.}
+                (0,(1.+distance)/(extent*extent)*if peripheral {12.} else {1.})
             };
-            queue.push((priority,score,id,pose,owner));
+            queue.push(((priority,class),score,id,pose,owner,gap));
         }
         queue.sort_unstable_by(|a,b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
         out.roots.push((Uuid::nil(),origin,body));
@@ -304,7 +353,6 @@ impl World {
             self.appearances.get(&avatar.id).or(avatar.te.as_ref()).map(|te|te.as_ref()));
         let mut mine=(550_000,3_000_000);
         let mut others=(950_000,5_000_000);
-        let mut room=(1_600_000,8_500_000);
         let mut visible=Vec::new();
         if let Some(id)=local {
             if let Some(te)=bakes(id) { self.images.register(self.nodes[&id].id,te); }
@@ -318,7 +366,7 @@ impl World {
         let own = Surface {actor:Some(actor),hide:local.and_then(|id|masks.get(&id)).copied().unwrap_or_default(),palette,node:None,bakes:local.and_then(bakes),overrides:None,body:true,own:true,geometry:(Uuid::nil(),0)};
         out.draw(net,&mut self.images,&base,Pose::default(),Vec3::ONE,&own,&mut mine);
         let mut generated = 0;
-        for (priority,_,id,mut pose,owner) in queue.into_iter().take(12000) {
+        for ((priority,class),_,id,mut pose,owner,gap) in queue.into_iter().take(12000) {
             let n = &self.nodes[&id];
             pose.p -= origin;
             if n.avatar {
@@ -348,13 +396,19 @@ impl World {
                 overrides:self.overrides.get(&id),body:false,own:priority==0,
                 geometry:(Uuid::nil(),0),
             };
-            let distance=owner.map_or(pose.p,|(_,p)|p.p-origin).length();
+            let distance=if priority==3 && class==0 {gap} else {owner.map_or(pose.p,|(_,p)|p.p-origin).length()};
             let lod=detail(distance,n.size.abs().max_element(),owner.is_some(),near);
             if let Some(sculpt) = n.volume.sculpt {
                 if !sculpt.is_mesh() { continue; }
                 look.geometry=(sculpt.texture,0);
                 out.total+=1;
-                let Some((level,m))=self.stream.get(net,sculpt.texture,lod) else { continue };
+                let candidate=if owner.is_some() {
+                    self.stream.get(net,sculpt.texture,lod)
+                } else {
+                    self.stream.fitting(net,sculpt.texture,lod,priority==3 && budget.0>=256 && budget.1>=768,|level,m|
+                        out.fits(sculpt.texture,level,m,*budget))
+                };
+                let Some((level,m))=candidate else { continue };
                 look.geometry.1=level as usize;
                 out.cached+=1;
                 let drawn=if m.rigged && owner.is_some() {
@@ -421,6 +475,39 @@ mod tests {
         Node {name:String::new(),parent,position,rotation:Quat::IDENTITY,avatar:false,size:Vec3::ONE,
             volume:aurora_prim::RawShape::default().to_params(),point:0,item:None,te:None,id:Uuid::nil(),materials:Vec::new()}
     }
+    #[test]
+    fn wall_beats_clutter_under_pressure_in_both_directions() {
+        let net=NetClient::new_mobile().unwrap();
+        let mut w=World::default();
+        w.settings.draw=128;
+        w.settings.near=32;
+        let mut wall=node(0,Vec3::Y*14.);
+        wall.size=Vec3::new(8.,0.15,3.);
+        wall.volume=aurora_prim::RawShape {path_curve:0x10,profile_curve:0,
+            path_scale_x:100,path_scale_y:100,..Default::default()}.to_params();
+        let model=model::prim(&wall.volume,3);
+        let budget=(model.faces.iter().map(|f|f.points.len()).sum(),model.faces.iter().map(|f|f.indices.len()).sum());
+        let mut ornament=node(0,Vec3::Y);
+        ornament.volume=aurora_prim::RawShape {path_curve:0x10,profile_curve:1,
+            path_scale_x:100,path_scale_y:100,..Default::default()}.to_params();
+        ornament.size=Vec3::splat(0.3);
+        w.nodes.insert(1,ornament);
+        w.nodes.insert(2,wall);
+        for (y,yaw) in [(0.,0.),(2.,std::f32::consts::PI),(-2.,1.)] {
+            let batch=w.build_with_budget(&net,Vec3::Y*y,None,yaw,budget);
+            assert!(w.residents.contains_key(&2));
+            assert!(!w.residents.contains_key(&1));
+            assert_eq!(batch.static_draws.len(),model.faces.iter().filter(|f|!f.indices.is_empty()).count());
+        }
+    }
+
+    #[test]
+    fn long_rotated_wall_uses_nearest_surface() {
+        let gap=surface_distance(Vec3::new(2.,34.,0.),Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),Vec3::new(40.,0.2,4.));
+        assert!((gap-14.128).abs()<0.01);
+        assert_eq!(detail(gap,40.,false,32.),3);
+    }
+
     #[test]
     fn scenery_returns_without_repacking_and_expires() {
         let net=NetClient::new_mobile().unwrap();

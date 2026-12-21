@@ -86,11 +86,24 @@ impl Stream {
     }
 
     pub fn get(&mut self,net:&NetClient,id:Uuid,lod:u8)->Option<(u8,&Model)> {
+        self.fitting(net,id,lod,false,|_,_|true)
+    }
+
+    pub fn fitting(&mut self,net:&NetClient,id:Uuid,lod:u8,allow_fetch:bool,fits:impl Fn(u8,&Model)->bool)->Option<(u8,&Model)> {
         self.clock+=1;
-        if lod==3 { self.near.insert((id,lod)); }
         self.enqueue(net,(id,lod));
         let order=match lod {3=>[3,2,1],2=>[2,1,3],_=>[1,2,3]};
-        let level=order.into_iter().find(|&l|self.cache.contains_key(&(id,l)))?;
+        let best=order.into_iter().find(|&l|self.cache.contains_key(&(id,l)))?;
+        let available=order.into_iter().find(|&l|self.cache.get(&(id,l)).is_some_and(|(m,_)|fits(l,m)));
+        // Prefer a complete cheaper mesh over a few arbitrary faces. While
+        // waiting, keep the existing per-face fallback for oversized objects.
+        if allow_fetch && available.is_none() && best>1 && self.waiting.len()<(self.settings.fetch as usize)/2 {
+            if let Some(lower)=(1..best).rev().find(|l|!self.cache.contains_key(&(id,*l))) {
+                self.enqueue(net,(id,lower));
+            }
+        }
+        let level=available.unwrap_or(best);
+        if lod==3 && available.is_some(){self.near.insert((id,level));}
         let (model,used)=self.cache.get_mut(&(id,level))?;
         *used=self.clock;
         Some((level,model))
@@ -213,6 +226,8 @@ fn offline_medium_lod_decodes_into_indexed_triangles() {
     assert!(stream.receive(&net,(id,3),Stage::Header,data,0));
     assert_eq!(stream.get(&net,id,3).unwrap().0,3);
     assert!(stream.near.contains(&(id,3)));
+    assert_eq!(stream.fitting(&net,id,3,true,|l,_|l==2).unwrap().0,2);
+    assert_eq!(stream.get(&net,id,3).unwrap().0,3);
     stream.begin_view();
     assert!(stream.near.is_empty());
     let face = &stream.get(&net,id,2).unwrap().1.faces[0];
