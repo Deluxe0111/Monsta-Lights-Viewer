@@ -178,4 +178,11 @@
     <string name="world_timeout">Aucune réponse du simulateur.</string>
     <string name="world_empty">Aucune information disponible.</string>
     <string name="custom_amount">Montant libre (L$)</string>
+    <string name="rlv_title">RLVa</string>
+    <string name="rlv_tip">Restrictions par script et libération</string>
+    <string name="rlv_on">Activer RLVa</string>
+    <string name="rlv_move">Autoriser les scripts à asseoir, lever, orienter et téléporter votre avatar</string>
+    <string name="rlv_release">Libérer et désactiver RLVa</string>
+    <string name="rlv_warning">Réserver aux objets de confiance. Vos scripts peuvent rediriger le chat, limiter les actions et masquer la vue. Prise en charge partielle sans dossiers partagés ni changement forcé de tenue. Activer avant connexion.</string>
+    <string name="rlv_stats">↓ Commandes   ↑ Réponses   ·   Sources\nRègles par objet · × Commandes non prises en charge ou refusées</string>
 </resources>

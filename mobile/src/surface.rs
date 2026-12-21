@@ -274,6 +274,12 @@ impl Images {
     }
 
     // Reuse the decoded 64px mip without reserving a world texture layer.
+    pub fn overlay(&mut self,net:&NetClient,id:Uuid)->Option<Vec<u8>>{
+        if let Some((_,pixels,_))=self.slots.get(&id){return pixels.0.first().cloned()}
+        self.request(net,Key::Texture(id),Vec::new());
+        None
+    }
+
     pub fn portrait(&mut self,net:&NetClient,id:Uuid)->Option<Vec<u8>>{
         if let Some((_,pixels,_))=self.slots.get(&id){return pixels.0.get(2).cloned()}
         if self.jobs.len()<3 {self.request(net,Key::Texture(id),Vec::new());}

@@ -178,4 +178,11 @@
     <string name="world_timeout">シミュレーターから応答がありません。</string>
     <string name="world_empty">情報がありません。</string>
     <string name="custom_amount">金額を指定 (L$)</string>
+    <string name="rlv_title">RLVa</string>
+    <string name="rlv_tip">スクリプトによる制限と緊急解除</string>
+    <string name="rlv_on">RLVaを有効にする</string>
+    <string name="rlv_move">スクリプトによる着席、起立、方向転換、テレポートを許可</string>
+    <string name="rlv_release">すべて解除してRLVaを無効にする</string>
+    <string name="rlv_warning">信頼できる所有物だけに使用してください。チャットの転送、操作の制限、視界の遮断が可能です。一部機能のみ対応。共有フォルダーと強制着替えは未対応です。ログイン前に有効にしてください。</string>
+    <string name="rlv_stats">↓ コマンド   ↑ 応答   ·   発行元\nオブジェクト別の制限 · × 未対応または拒否</string>
 </resources>

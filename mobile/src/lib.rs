@@ -1,4 +1,5 @@
 mod interaction;
+mod rlv;
 mod settings;
 mod disk;
 mod joint_overrides;
@@ -114,7 +115,7 @@ impl ApplicationHandler for Preview {
                 self.presented=Some(now);
                 let origin=state.origin;
                 let steps=std::mem::take(&mut state.steps);
-                self.camera.settings=state.settings;
+                self.camera.settings=state.menu.rlv.camera_settings(state.settings);
                 if state.generation != self.revision {
                     self.revision = state.generation;
                     let snapshot = state.scene.clone();

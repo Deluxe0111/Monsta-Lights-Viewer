@@ -19,6 +19,29 @@ final class WorldOverlay extends FrameLayout {
     private String tags="",object="",actor="";
     private final ArrayList<TextView> cards=new ArrayList<>();
     private FrameLayout wheel;
+    private final ImageView veil;
+    private String overlayKey="",texture="";
+    private void updateOverlay(String value){
+        if(value.equals(overlayKey))return;
+        if(value.isEmpty()){
+            veil.setImageDrawable(null);veil.setVisibility(GONE);texture="";overlayKey="";return;
+        }
+        String[] f=value.split("\t");
+        if(f.length!=5)return;
+        if(!texture.equals(f[0])){
+            byte[] rgba=ViewerActivity.portrait("overlay:"+f[0]);
+            if(rgba==null || rgba.length!=256*256*4)return;
+            int[] pixels=new int[256*256];
+            for(int i=0;i<pixels.length;i++){
+                int j=i*4;
+                pixels[i]=Color.argb(rgba[j+3]&255,rgba[j]&255,rgba[j+1]&255,rgba[j+2]&255);
+            }
+            veil.setImageBitmap(Bitmap.createBitmap(pixels,256,256,Bitmap.Config.ARGB_8888));texture=f[0];
+        }
+        veil.setColorFilter(Color.rgb(Integer.parseInt(f[1]),Integer.parseInt(f[2]),Integer.parseInt(f[3])),PorterDuff.Mode.MULTIPLY);
+        veil.setImageAlpha(Integer.parseInt(f[4]));
+        veil.setVisibility(VISIBLE);overlayKey=value;
+    }
     private AlertDialog dialog;
     private static final String NIL="00000000-0000-0000-0000-000000000000";
     private final Runnable hold=()->{
@@ -30,6 +53,8 @@ final class WorldOverlay extends FrameLayout {
     };
     WorldOverlay(ViewerActivity a){
         super(a);host=a;slop=ViewConfiguration.get(a).getScaledTouchSlop();
+        veil=new ImageView(a);veil.setVisibility(GONE);veil.setScaleType(ImageView.ScaleType.FIT_XY);
+        addView(veil,new LayoutParams(-1,-1));
     }
     int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     String str(int id){return host.getString(id);}
@@ -60,11 +85,13 @@ final class WorldOverlay extends FrameLayout {
     void stop(){
         removeCallbacks(refresh);cancelHold();closeWheel();waiting=0;
         if(dialog!=null)dialog.dismiss();
+        updateOverlay("");
         tags="";for(TextView t:cards)t.setVisibility(GONE);
     }
     private final Runnable refresh=new Runnable(){
         public void run(){
             if(host.online()){
+                updateOverlay(ViewerActivity.panel(15));
                 String rows=ViewerActivity.panel(300);
                 if(!rows.equals(tags)){tags=rows;showTags(rows);}
                 if(waiting!=0){
@@ -79,7 +106,7 @@ final class WorldOverlay extends FrameLayout {
                     String d=ViewerActivity.panel(303);
                     if(!d.isEmpty())script(d);
                 }
-            }else if(!tags.isEmpty() || wheel!=null || dialog!=null){
+            }else if(!overlayKey.isEmpty() || !tags.isEmpty() || wheel!=null || dialog!=null){
                 stop();
             }
             postDelayed(this,host.online()?50:400);

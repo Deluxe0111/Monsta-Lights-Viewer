@@ -54,7 +54,7 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_logout(_:JNI
 pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_status(env:JNIEnv,_:JClass) -> jstring {
     let s = session::state();
     let code = if s.phase == 3 {
-        format!("3:{}\n{}/{}/{}  ·  {}/{}  ·  {}  ·  {}", s.region, s.loaded, s.cached, s.total, s.textures,s.wanted,s.pbr,s.avatars)
+        format!("3:{}\n{}/{}/{}  ·  {}/{}  ·  {}  ·  {}", if s.menu.rlv.has("showloc"){""}else{s.region.as_str()}, s.loaded, s.cached, s.total, s.textures,s.wanted,s.pbr,s.avatars)
     } else { format!("{}:", s.phase) };
     drop(s);
     env.new_string(code).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
@@ -93,7 +93,7 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_connect(
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_panel(env:JNIEnv,_:JClass,page:i32)->jstring {
     let s=session::state();
-    let data=if page==7 {crate::disk::stats()} else if s.phase==3 && page>=300 {s.menu.ui.panel(page,&s)} else if s.phase==3 {s.menu.snapshot(page)} else {String::new()};
+    let data=if page==15 && s.phase==3 {s.menu.rlv.overlay_data()} else if page==7 {crate::disk::stats()} else if s.phase==3 && page>=300 {s.menu.ui.panel(page,&s)} else if s.phase==3 {s.menu.snapshot(page)} else {String::new()};
     drop(s);
     env.new_string(data).map(|v|v.into_raw()).unwrap_or(std::ptr::null_mut())
 }
@@ -107,6 +107,10 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_command(mut 
     if kind==8 {
         let Some(settings)=crate::settings::Settings::parse(&String::from(v)) else {return 0};
         if settings.disk!=s.settings.disk && !crate::disk::limit(settings.disk) {return 0}
+        if s.settings.rlv!=settings.rlv || s.settings.rlv_move!=settings.rlv_move {
+            s.menu.commands.retain(|c|!matches!(c,aurora_net::NetCommand::Chat{..}|aurora_net::NetCommand::ChatReply{..}));
+        }
+        s.menu.rlv.configure(settings);
         s.settings=settings;
         s.menu.inbox.names.mode=settings.names;
         s.menu.speech=settings.speech;
@@ -128,7 +132,12 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_command(mut 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_portrait(mut env:JNIEnv,_:JClass,key:JString)->jni::sys::jbyteArray {
     let Ok(raw)=env.get_string(&key) else{return std::ptr::null_mut()};
-    let Ok(id)=uuid::Uuid::parse_str(&String::from(raw)) else{return std::ptr::null_mut()};
+    let raw=String::from(raw);
+    if let Some(id)=raw.strip_prefix("overlay:") {
+        let pixels=session::state().menu.rlv.image.as_ref().filter(|(k,_)|k.to_string()==id).map(|(_,bytes)|bytes.clone());
+        return pixels.and_then(|d|env.byte_array_from_slice(&d).ok()).map(|a|a.into_raw()).unwrap_or(std::ptr::null_mut())
+    }
+    let Ok(id)=uuid::Uuid::parse_str(&raw) else{return std::ptr::null_mut()};
     let data=session::state().menu.inbox.icons.get(&id).cloned();
     data.and_then(|d|env.byte_array_from_slice(&d).ok()).map(|x|x.into_raw()).unwrap_or(std::ptr::null_mut())
 }

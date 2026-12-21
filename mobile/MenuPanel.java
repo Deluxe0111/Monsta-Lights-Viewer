@@ -221,12 +221,22 @@ final class MenuPanel extends LinearLayout {
         if(ok){compose.setText("");host.dock.drafts.remove(destination);host.dock.refresh();tick();}
         else compose.setError(str(R.string.rejected));
     }
+    private TextView rlvStats;
+    private void refreshRlv(){
+        if(rlvStats==null)return;
+        String data=ViewerActivity.panel(14);
+        if(!data.equals(rlvStats.getTag())){
+            rlvStats.setText(str(R.string.rlv_stats)+"\n"+data);
+            rlvStats.setTag(data);
+        }
+    }
     private TextView diskStats;
     private void refreshDisk(){
         String report=ViewerActivity.panel(7);
         if(report!=null)diskStats.setText(str(R.string.disk_stats)+"\n"+report);
     }
     void tick() {
+        if(page==6 && section==8 && !confirming)refreshRlv();
         if(page==6 && section==7 && diskStats!=null && !confirming)refreshDisk();
         live();
         if(online!=host.online()){open(0);return;}
@@ -294,9 +304,9 @@ final class MenuPanel extends LinearLayout {
         }
     }
     private static final int[] SECTIONS={R.string.settings,R.string.graphics,R.string.avatars,
-        R.string.camera,R.string.controls,R.string.interface_title,R.string.chat_people,R.string.general_tab};
+        R.string.camera,R.string.controls,R.string.interface_title,R.string.chat_people,R.string.general_tab,R.string.rlv_title};
     private static final int[] HELP={0,R.string.graphics_note,R.string.avatar_note,R.string.camera_note,
-        R.string.control_note,R.string.display_note,R.string.chat_note,R.string.general_tip};
+        R.string.control_note,R.string.display_note,R.string.chat_note,R.string.general_tip,R.string.rlv_tip};
     private static final int[] PROFILES={R.string.saver,R.string.balanced,R.string.high,R.string.custom};
     private int section;
     private boolean confirming;
@@ -358,7 +368,7 @@ final class MenuPanel extends LinearLayout {
     }
     private void category(int i){
         LinearLayout card=row();card.setMinimumHeight(dp(64));card.setPadding(dp(12),dp(3),dp(8),dp(3));
-        int[] icons={0,5,1,4,6,3,2,6};
+        int[] icons={0,5,1,4,6,3,2,6,6};
         card.addView(new Glyph(c,icons[i]),new LayoutParams(dp(28),dp(28)));
         LinearLayout words=new LinearLayout(c);words.setOrientation(VERTICAL);
         TextView name=label(str(SECTIONS[i]),16,INK);name.setTypeface(Typeface.DEFAULT_BOLD);
@@ -420,7 +430,18 @@ final class MenuPanel extends LinearLayout {
             }
             if(section==1)notice(R.string.quality_note);
             if(section==2 || section==6)notice(R.string.distance_note);
+            if(section==8){
+                line(button(R.string.rlv_release,v->{
+                    host.options.reset(8);
+                    settingsPage(8);
+                }));
+                notice(R.string.rlv_warning);
+            }
             for(Options.Key k:Options.Key.values())if(k.section==section)setting(k);
+            if(section==8 && online){
+                rlvStats=label("",14,ACCENT);
+                refreshRlv();line(rlvStats);
+            }
             if(section==7){
                 diskStats=label("",15,ACCENT);
                 refreshDisk();line(diskStats);

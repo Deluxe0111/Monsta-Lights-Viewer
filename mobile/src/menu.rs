@@ -15,6 +15,7 @@ pub struct Menu {
     pub inbox:crate::inbox::Inbox,
     pub location:String,
     pub ui:crate::interaction::Ui,
+    pub rlv:crate::rlv::Rlva,
     chat:VecDeque<(bool,Uuid,String,String)>,
     pub hide_objects:bool,
     pub speech:i32,
@@ -44,14 +45,23 @@ impl Menu {
                 rows.sort_unstable();
                 format!("{}\t{}\n{}",if self.failed {2} else {i32::from(self.pending || self.requested)},self.teleport,rows.join("\n"))
             }
-            5=>self.location.clone(),
+            5 if !self.rlv.has("showloc")=>self.location.clone(),
+            14=>self.rlv.report(),
             _=>String::new(),
         }
     }
     pub fn command(&mut self,kind:i32,value:&str)->bool {
         if self.commands.len()>=8 {return false;}
         match kind {
-            12|13=>return self.inbox.command(kind,value,&self.people,&mut self.commands),
+            12|13=>{
+                if self.rlv.enabled{
+                    let key=value.split('\t').next().unwrap_or_default();
+                    let Some(id)=key.get(1..).and_then(|s|Uuid::parse_str(s).ok()) else{return false};
+                    if kind==13 && !self.rlv.allows_im("sendim",id){return false}
+                    if kind==12 && !self.inbox.active(key) && !self.rlv.allows_im("startim",id){return false}
+                }
+                return self.inbox.command(kind,value,&self.people,&mut self.commands)
+            }
             9=>{self.chat.clear();self.ui.bubbles.clear();}
             2 if !value.trim().is_empty() && value.len()<=1023 && !value.chars().any(char::is_control)=>{
                 // Never accidentally speak a channel command in public.
@@ -61,13 +71,17 @@ impl Menu {
                     if channel==0 || body.trim().is_empty() {return false;}
                     (channel,body)
                 } else {(0,value)};
-                self.commands.push_back(NetCommand::Chat{message:message.to_owned(),channel,chat_type:match (channel,self.speech) {
+                let kind=match (channel,self.speech) {
                     (0,0)=>ChatType::Whisper,(0,2)=>ChatType::Shout,_=>ChatType::Normal
-                }});
+                };
+                let sends=self.rlv.outgoing_chat(message,channel,kind);
+                if sends.is_empty() || self.commands.len()+sends.len()>128{return false}
+                self.commands.extend(sends);
             }
             3 if !self.pending=>{self.requested=true;self.failed=false;}
             4 if self.teleport!=1=>{
                 let Some((_,asset))=Uuid::parse_str(value).ok().and_then(|id|self.places.get(&id)) else {return false};
+                if !self.rlv.permit(&NetCommand::TeleportLandmark(*asset)){return false}
                 self.commands.push_back(NetCommand::TeleportLandmark(*asset));
                 self.teleport=1;
             }

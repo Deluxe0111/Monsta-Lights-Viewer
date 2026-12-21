@@ -36,6 +36,8 @@ pub fn start(req: LoginRequest, restore:bool) {
     if (1..=4).contains(&s.phase) { return; }
     s.menu=Default::default();
     s.menu.hide_objects=s.settings.objects==0;
+    let prefs=s.settings;
+    s.menu.rlv.configure(prefs);
     s.menu.speech=s.settings.speech;
     s.menu.inbox.names.mode=s.settings.names;
     s.phase = 1;
@@ -146,7 +148,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     let mut s=state();
                     let m=&mut s.menu;
                     if let (Some(handle),Some(me))=(region,agent) {
-                        m.ui.dispatch(&world,handle,me,&net);
+                        m.ui.dispatch(&world,handle,me,&net,&m.rlv,origin);
                         if m.ui.focus.is_some(){crate::bridge::wake();}
                     }
                     if m.teleport==1 && teleport.elapsed().as_secs()>60 && m.commands.is_empty() {m.teleport=2;}
@@ -156,6 +158,16 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     (std::mem::take(&mut m.commands),std::mem::take(&mut m.requested))
                 };
                 if last_profile.elapsed()>=Duration::from_millis(400){
+                    let texture={
+                        let mut s=state();
+                        let r=&mut s.menu.rlv;
+                        r.refresh(&world,local,origin);
+                        r.overlays.first().map(|o|o.texture).filter(|id|!id.is_nil() && r.image.as_ref().is_none_or(|(k,_)|k!=id))
+                    };
+                    if let Some(id)=texture && let Some(bytes)=world.images.overlay(&net,id){
+                        let mut s=state();
+                        if s.menu.rlv.overlays.first().is_some_and(|o|o.texture==id){s.menu.rlv.image=Some((id,bytes));}
+                    }
                     last_profile=Instant::now();
                     let (request,pictures)={
                         let mut s=state();
@@ -174,6 +186,12 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     }
                 }
                 for cmd in commands {
+                    if !state().menu.rlv.permit(&cmd){continue}
+                    if let NetCommand::Chat{message,channel,chat_type}=cmd {
+                        let sends=state().menu.rlv.outgoing_chat(&message,channel,chat_type);
+                        for send in sends {net.send(send);}
+                        continue
+                    }
                     if matches!(cmd,NetCommand::TeleportLandmark(_)) {teleport=Instant::now();}
                     net.send(cmd);
                 }
@@ -216,7 +234,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     s.steps.extend(steps.drain());
                     moved=false;
                     s.origin=Some(origin);
-                    (s.input,s.first,s.settings,changed)
+                    (s.input,s.menu.rlv.allow_first(s.first),s.menu.rlv.camera_settings(s.settings),changed)
                 };
                 if changed {crate::bridge::wake();}
                 dirty |= world.settings!=settings;
@@ -342,6 +360,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 let mut s = state();
                 if s.stop { continue; }
                 s.menu.ui.reset_region();
+                s.menu.rlv.crossing();
                 s.menu.teleport=0;
                 s.phase = 3;
                 s.region = names.get(&handle).cloned().unwrap_or_default();
@@ -369,8 +388,30 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
             e @ (NetEvent::InstantMessage(_) | NetEvent::SessionInvite(_) | NetEvent::SessionStarted{..}
                 | NetEvent::SessionError{..} | NetEvent::SessionClosed{..} | NetEvent::ChatSessionReply{..}
                 | NetEvent::Groups(_) | NetEvent::GroupDropped(_) | NetEvent::AvatarProfile(_) | NetEvent::GroupProfile(_))
-                =>{let mut s=state();s.menu.ui.event(&e);s.menu.inbox.event(e);}
-            NetEvent::Chat(c) => {
+                =>{
+                    let mut s=state();
+                    if s.menu.rlv.allow_im_event(&e,s.menu.inbox.me){s.menu.ui.event(&e);s.menu.inbox.event(e);}
+                }
+            NetEvent::TeleportRegionResolved{request,result:Ok(handle)}=>{
+                if let (Some(region),Some(origin))=(region,position) {
+                    let command=state().menu.rlv.resolved(request,handle,region,origin);
+                    if let Some(cmd)=command{net.send(cmd);}
+                }
+            }
+            NetEvent::Chat(mut c) => {
+                let me=agent.unwrap_or_default();
+                let result=state().menu.rlv.receive(&c,me,&world,local,region.unwrap_or_default());
+                if let Some(commands)=result{
+                    for cmd in commands {net.send(cmd);}
+                    crate::bridge::wake();
+                    continue
+                }
+                if c.chat_type==aurora_net::ChatType::OwnerSay {
+                    if !c.message.starts_with('@'){state().menu.line(uuid::Uuid::nil(),&c.from_name,&c.message,true);}
+                    continue
+                }
+                if !(c.source_type==aurora_net::ChatSourceType::Object && c.owner_id==me)
+                    && !state().menu.rlv.receive_chat(&mut c,me){continue}
                 if matches!(c.chat_type,aurora_net::ChatType::Normal|aurora_net::ChatType::Shout|aurora_net::ChatType::Whisper|aurora_net::ChatType::Region) {
                     let id=if matches!(c.source_type,aurora_net::ChatSourceType::Agent){c.source_id}else{uuid::Uuid::nil()};
                     state().menu.line(id,&c.from_name,&c.message,matches!(c.source_type,aurora_net::ChatSourceType::Object));
@@ -415,7 +456,10 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                         speed=if o.parent_id==0 {o.velocity} else {Vec3::ZERO};
                         moved=true;
                     }
-                    if world.nodes.remove(&id).is_some_and(|prev|prev.id!=o.full_id) { world.overrides.remove(&id); }
+                    if let Some(prev)=world.nodes.remove(&id) && prev.id!=o.full_id {
+                        state().menu.rlv.forget(prev.id);
+                        world.overrides.remove(&id);
+                    }
                     if world.nodes.len() >= 32768 && !o.is_avatar() { continue; }
                     if let Some(node) = crate::world::Node::from(o) { world.nodes.insert(id,node); }
                 }
@@ -447,7 +491,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
             NetEvent::ObjectsKilled { handle, local_ids } if Some(handle) == region => {
                 for id in local_ids {
                     if world.nodes.get(&id).is_some_and(|n|Some(n.parent)==local && n.item.is_some()) { outfit=None; }
-                    world.nodes.remove(&id);
+                    if let Some(n)=world.nodes.remove(&id){state().menu.rlv.forget(n.id);}
                     world.overrides.remove(&id);
                     if local==Some(id) { local=None; }
                 }

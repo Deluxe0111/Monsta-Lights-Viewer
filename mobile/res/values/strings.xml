@@ -178,4 +178,11 @@
     <string name="world_timeout">No response from the simulator.</string>
     <string name="world_empty">No information available.</string>
     <string name="custom_amount">Custom amount (L$)</string>
+    <string name="rlv_title">RLVa</string>
+    <string name="rlv_tip">Scripted restrictions and emergency release</string>
+    <string name="rlv_on">Enable RLVa</string>
+    <string name="rlv_move">Allow scripted sitting, standing, turning and teleporting</string>
+    <string name="rlv_release">Release all and disable RLVa</string>
+    <string name="rlv_warning">Only enable for trusted objects. Scripts you own can redirect speech, restrict actions and cover the world view. This preview supports part of RLVa. Shared folders and forced outfit changes are unavailable. Enable before login so attachments can detect it.</string>
+    <string name="rlv_stats">↓ Commands   ↑ Replies   ·   Sources\nActive rules by object · × Unsupported or rejected</string>
 </resources>

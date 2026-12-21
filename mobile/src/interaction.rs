@@ -94,7 +94,8 @@ impl Ui {
                 let mut rows=Vec::new();
                 for &(i,x,y) in &self.tags {
                     let Some((id,legacy,title,_))=scene.tags.get(i) else{continue};
-                    if id.is_nil(){continue}
+                    if id.is_nil() || !s.menu.rlv.nametag_visible(*id,s.menu.inbox.me,
+                        s.menu.rlv.distances.get(id).copied().unwrap_or(f32::MAX)){continue}
                     let (mut d,mut u)=s.menu.inbox.names.pair(*id,legacy);
                     let mut title=if i==0 && title.is_empty(){&self.title}else{title}.as_str();
                     if s.settings.titles==0 {title=""}
@@ -192,7 +193,7 @@ impl Ui {
         self.pending=None;
     }
 
-    pub fn dispatch(&mut self,world:&World,handle:u64,me:Uuid,net:&NetClient){
+    pub fn dispatch(&mut self,world:&World,handle:u64,me:Uuid,net:&NetClient,rlv:&crate::rlv::Rlva,origin:Vec3){
         let Some((token,action,amount))=self.action.take() else{return};
         let Some((serial,h,when))=self.selection else{return};
         if token!=serial || when.elapsed().as_secs()>90{return}
@@ -206,6 +207,7 @@ impl Ui {
         }
         let root_id=world.nodes[&root].id;
         let surface=h.surface;
+        if !rlv.action(world,root,h.actor,me,origin.distance(surface.position),action){return}
         let target=if action==5 {h.actor} else if matches!(action,4|8|9|15..=17|25..=27){root_id}else{object};
         let cmd=match action {
             0 if !n.avatar=>{

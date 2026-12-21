@@ -37,6 +37,8 @@ final class Options {
         BIND_Y("bind_y",R.string.opt_bind_y,4,0,7,1,2,"",-1,-1),
         BIND_L1("bind_l1",R.string.opt_bind_l1,4,0,7,1,3,"",-1,-1),
         BIND_R1("bind_r1",R.string.opt_bind_r1,4,0,7,1,4,"",-1,-1),
+        RLV("rlv",R.string.rlv_on,8,0,1,1,0,"",-1,-1),
+        RLV_MOVE("rlv_move",R.string.rlv_move,8,0,1,1,0,"",-1,-1),
         NAMES("names",R.string.name_mode,6,0,2,1,0,"",-1,-1),
         TAGS("tags",R.string.avatar_tags,6,0,1,1,1,"",-1,-1),
         TITLES("titles",R.string.group_titles,6,0,1,1,1,"",-1,-1),

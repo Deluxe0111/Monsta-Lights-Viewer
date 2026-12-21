@@ -69,6 +69,9 @@ impl Inbox {
         self.threads.get(index).map(|t|t.lines.iter().skip(t.lines.len().saturating_sub(n))
             .map(|(id,name,body)|format!("{}\t{}",self.names.label(*id,name),body)).collect::<Vec<_>>().join("\n")).unwrap_or_default()
     }
+    pub fn active(&self,key:&str)->bool{
+        self.threads.iter().any(|t|t.key()==key && t.status==Status::Ready)
+    }
     pub fn speakers(&self)->impl Iterator<Item=Uuid>+'_ {
         self.threads.iter().flat_map(|t|t.lines.iter().rev().take(12).map(|x|x.0))
     }
