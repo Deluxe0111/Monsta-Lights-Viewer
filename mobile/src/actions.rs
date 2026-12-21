@@ -33,6 +33,7 @@ pub struct Actions {
     pending:VecDeque<Request>,
     history:VecDeque<(Uuid,u8,String)>,
     balance:Option<i32>,
+    cancellable:bool,
     flying:bool,
     vertical:Option<(Instant,u32)>,
 }
@@ -54,6 +55,7 @@ impl Actions {
     pub fn crossing(&mut self){
         self.pending.retain(|p|matches!(p.kind,Kind::Social(..)) && p.live());
         self.vertical=None;
+        self.cancellable=false;
     }
     pub fn flags(&mut self,blocked:bool)->u32 {
         if blocked {self.flying=false;self.vertical=None;}
@@ -87,14 +89,19 @@ impl Actions {
             NetEvent::MoneyTransaction{id,success,amount,description,..}=>
                 self.record(*id,if *success{5}else{6},&format!("L$ {amount}  {description}")),
             NetEvent::Alert{message}=>self.record(nil,7,message),
-            NetEvent::TeleportFailed{reason}=>self.record(nil,8,reason),
+            NetEvent::TeleportStarted{flags}|NetEvent::TeleportProgress{flags,..}=>self.cancellable=flags&(1<<11)==0,
+            NetEvent::TeleportLocal{flying}|NetEvent::TeleportFinished{flying,..}=>{
+                self.cancellable=false;
+                self.flying=*flying;
+            }
+            NetEvent::TeleportFailed{reason}=>{self.cancellable=false;self.record(nil,8,reason);}
             NetEvent::ScriptQuestion{task_id,item_id,object_name,owner_name,questions,region,experience}
                 if !task_id.is_nil() && !item_id.is_nil() && *questions!=0=>
                 self.push(Kind::Script(*task_id,*item_id,*questions,*region,!experience.is_nil()),object_name,owner_name),
             NetEvent::InstantMessage(i) if !i.from_group && !i.from_agent_id.is_nil()=>{
                 let id=i.from_agent_id;
                 match i.dialog {
-                    22|26|38 if !i.session_id.is_nil() && (!i.offline || i.dialog==38)=>
+                    22|26|38 if (i.dialog==26 || !i.session_id.is_nil()) && (!i.offline || i.dialog==38)=>
                         self.push(Kind::Social(i.dialog,id,i.session_id,i.offline),&i.from_name,&i.message),
                     39=>{self.friends.entry(id).or_insert(false);self.record(nil,9,&i.from_name);}
                     40=>self.record(nil,10,&i.from_name),
@@ -136,7 +143,7 @@ impl Menu {
                 }
             }
             18=>return a.pending.iter().filter(|p|p.live()).count().to_string(),
-            19=>return u8::from(a.flying).to_string(),
+            19=>return format!("{}{}",u8::from(a.flying),if self.teleport==1 && a.cancellable{"+"}else{""}),
             20=>{
                 for (id,(name,_)) in &self.inbox.groups {
                     rows.push(format!("{name}\t{}\t{id}",u8::from(self.ui.group==*id)));
@@ -168,7 +175,7 @@ impl Menu {
                     !self.people.lines().any(|s|s.split('\t').nth(2)==Some(value)))){return false}
                 match k {
                     30=>offer(id),
-                    31=>dialog(id,26,Uuid::new_v4()),
+                    31=>dialog(id,26,Uuid::nil()),
                     32 if !friend && !a.cards.is_nil()=>dialog(id,38,a.cards),
                     _=>return false
                 }
@@ -217,6 +224,11 @@ impl Menu {
                 NetCommand::ActivateGroup(id)
             }
             43=>{self.actions.history.clear();return true}
+            44=>NetCommand::ForceScriptControlRelease,
+            45 if self.teleport==1 && a.cancellable=>{
+                self.actions.cancellable=false;
+                NetCommand::TeleportCancel
+            }
             _=>return false
         };
         if !r.permit(&cmd){return false}
@@ -252,6 +264,24 @@ mod tests {
         m.actions.push(ask(16),"Chair","Owner");
         m.actions.crossing();
         assert_eq!(m.snapshot(18),"0");
+    }
+    #[test]
+    fn teleport_request_can_have_null_session_and_cancellation_is_gated(){
+        let mut m=Menu::default();
+        let id=Uuid::from_u128(3);
+        m.actions.event(&NetEvent::InstantMessage(aurora_net::InstantMessage{
+            from_agent_id:id,from_name:"Resident".into(),to_agent_id:Uuid::from_u128(4),
+            dialog:26,session_id:Uuid::nil(),message:String::new(),offline:false,from_group:false,
+            binary_bucket:vec![],timestamp:0,
+        }));
+        assert!(m.command(33,&m.actions.pending[0].token.to_string()));
+        assert!(matches!(m.commands.pop_front(),Some(NetCommand::OfferTeleport{to,..}) if to==[id]));
+        m.teleport=1;
+        m.actions.event(&NetEvent::TeleportStarted{flags:1<<11});
+        assert!(!m.command(45,""));
+        m.actions.event(&NetEvent::TeleportStarted{flags:0});
+        assert!(m.command(45,""));
+        assert!(!m.command(45,""));
     }
     #[test]
     fn friends_and_travel_are_validated(){

@@ -105,7 +105,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
     let mut result = 0;
     let mut region = None;
     let mut agent = None;
-    let mut local = None;
+    let mut local:Option<u32> = None;
     let mut position = None;
     let mut folders=Vec::new();
     let mut waiting=std::collections::HashSet::new();
@@ -298,7 +298,14 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
         match &event {
             NetEvent::InstantMessage(_)|NetEvent::FriendsOnline{..}|NetEvent::FriendshipTerminated(_)
             |NetEvent::ScriptQuestion{..}|NetEvent::Balance(_)|NetEvent::MoneyTransaction{..}
-            |NetEvent::Alert{..}|NetEvent::TeleportFailed{..}=>state().menu.actions.event(&event),
+            |NetEvent::Alert{..}|NetEvent::TeleportFailed{..}|NetEvent::TeleportFinished{..}
+            |NetEvent::TeleportProgress{..}|NetEvent::TeleportLocal{..}=>state().menu.actions.event(&event),
+            NetEvent::TeleportStarted{..}=>{
+                teleport=Instant::now();
+                let mut s=state();
+                s.menu.teleport=1;
+                s.menu.actions.event(&event);
+            }
             _=>{}
         }
         match event {

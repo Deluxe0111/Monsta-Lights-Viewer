@@ -265,7 +265,9 @@ final class MenuPanel extends LinearLayout {
         switch(page) {
             case 1:directory(data);break;
             case 9:requests(data);break;
-            case 10:movement("1".equals(data));break;
+            case 10:
+                if(data.endsWith("+"))line(actionButton(android.R.string.cancel,45,"",false));
+                movement(data.startsWith("1"));break;
             case 7:inbox();break;
             case 8:
             case 2:
@@ -361,7 +363,9 @@ final class MenuPanel extends LinearLayout {
             case SPEECH:return speechLabel(value);
             case BIND_X:case BIND_Y:case BIND_L1:case BIND_R1:
                 return str(new int[]{R.string.unbound,R.string.switch_view,R.string.near_chat,
-                    R.string.people,R.string.centre_view,R.string.landmarks,R.string.settings,R.string.region}[value]);
+                    R.string.people,R.string.centre_view,R.string.landmarks,R.string.settings,R.string.region,
+                    R.string.act_requests,R.string.act_move,R.string.act_jump,R.string.act_stand,
+                    R.string.act_fly,R.string.act_up,R.string.act_down}[value]);
             default:break;
         }
         if(key.unit.equals("cm"))return String.format(Locale.getDefault(),"%.2f m",value/100.);
@@ -529,6 +533,7 @@ final class MenuPanel extends LinearLayout {
             line(actionButton(R.string.act_down,40,"",false));
         }
         line(actionButton(R.string.act_home,41,"",true));
+        line(actionButton(R.string.act_release,44,"",true));
     }
     private void requests(String data){
         int[] titles={R.string.act_balance,R.string.act_lure,R.string.act_request,R.string.act_friend,

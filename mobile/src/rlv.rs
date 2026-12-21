@@ -1053,6 +1053,21 @@ mod tests{
     }
     fn enabled()->Rlva{Rlva{enabled:true,..Default::default()}}
     #[test]
+    fn mobile_actions_obey_live_restrictions(){
+        let mut m=crate::menu::Menu::default();
+        m.rlv=enabled();
+        let peer=Uuid::from_u128(42);
+        m.actions.friends.insert(peer,true);
+        send(&mut m.rlv,1,"@unsit=n,sit=n,fly=n,jump=n,tplm=n,setgroup=n,showloc=n");
+        for k in [35,36,37,38,41]{assert!(!m.command(k,""),"{k}");}
+        assert!(!m.command(30,&peer.to_string()));
+        assert!(!m.command(42,&Uuid::nil().to_string()));
+        assert!(m.commands.is_empty());
+        send(&mut m.rlv,1,"@clear");
+        assert!(m.command(38,""));
+        assert!(m.command(41,""));
+    }
+    #[test]
     fn owner_only_and_opt_in(){
         let mut r=Rlva::default();
         let mut c=chat(1,"@unsit=n");

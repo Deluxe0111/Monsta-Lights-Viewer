@@ -235,4 +235,5 @@
     <string name="act_sent">送信待ち</string>
     <string name="act_activate">グループを有効化</string>
     <string name="act_more">操作</string>
+    <string name="act_release">スクリプトの操作を解除</string>
 </resources>

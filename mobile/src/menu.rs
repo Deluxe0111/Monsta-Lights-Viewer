@@ -55,7 +55,7 @@ impl Menu {
     pub fn command(&mut self,kind:i32,value:&str)->bool {
         if self.commands.len()>=8 {return false;}
         match kind {
-            30..=43=>return self.action_command(kind,value),
+            30..=45=>return self.action_command(kind,value),
             12|13=>{
                 if self.rlv.enabled{
                     let key=value.split('\t').next().unwrap_or_default();

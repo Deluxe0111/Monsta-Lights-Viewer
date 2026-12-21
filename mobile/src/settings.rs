@@ -122,10 +122,10 @@ impl Settings {
                 "fps" if (0..=6).contains(&n)=>{out.fps=n;1<<23}
                 "shoulder" if (-100..=100).contains(&n)=>{out.shoulder=n;1<<24}
                 "run" if (0..=1).contains(&n)=>{out.run=n;1<<25}
-                "bind_x" if (0..=7).contains(&n)=>{out.bind_x=n;1<<26}
-                "bind_y" if (0..=7).contains(&n)=>{out.bind_y=n;1<<27}
-                "bind_l1" if (0..=7).contains(&n)=>{out.bind_l1=n;1<<28}
-                "bind_r1" if (0..=7).contains(&n)=>{out.bind_r1=n;1<<29}
+                "bind_x" if (0..=14).contains(&n)=>{out.bind_x=n;1<<26}
+                "bind_y" if (0..=14).contains(&n)=>{out.bind_y=n;1<<27}
+                "bind_l1" if (0..=14).contains(&n)=>{out.bind_l1=n;1<<28}
+                "bind_r1" if (0..=14).contains(&n)=>{out.bind_r1=n;1<<29}
                 "speech" if (0..=2).contains(&n)=>{out.speech=n;1<<30}
                 "home" if (0..=1).contains(&n)=>{out.home=n;1<<31}
                 "private_bar" if (0..=1).contains(&n)=>{out.private_bar=n;1<<32}
@@ -159,7 +159,7 @@ fn preferences_require_one_complete_valid_snapshot() {
     let defaults="draw=96,near=24,maps=255,pbr=1,fetch=14,avatars=24,avatar_range=96,basic=0,fov=65,boom=335,elevation=38,pad_speed=100,deadzone=16,invert_pad=0,touch_speed=100,invert_touch=0,swap_touch=0,stats=1,awake=0,font=15,autoscroll=1,objects=1,people_range=96,fps=4,shoulder=0,run=0,bind_x=1,bind_y=2,bind_l1=3,bind_r1=4,speech=1,home=0,private_bar=0,disk=2,cpu_skin=1,joint_edits=0,names=0,tags=1,titles=1,bubbles=1,rlv=0,rlv_move=0";
     assert_eq!(Settings::parse(defaults),Some(Settings::default()));
     assert!(Settings::parse(&defaults.replace("disk=2","disk=9")).is_none());
-    assert!(Settings::parse(&defaults.replace("bind_x=1","bind_x=8")).is_none());
+    assert!(Settings::parse(&defaults.replace("bind_x=1","bind_x=15")).is_none());
     assert!(Settings::parse(&defaults.replace("fps=4","fps=-1")).is_none());
     assert_eq!(Settings::parse(&defaults.replace("shoulder=0","shoulder=-50")).unwrap().shoulder,-50);
     assert!(Settings::parse(&defaults.replace("draw=96","draw=999")).is_none());

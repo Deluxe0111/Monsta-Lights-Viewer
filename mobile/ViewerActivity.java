@@ -214,9 +214,13 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         if(e.getAction()==KeyEvent.ACTION_UP && !e.isCanceled()){
             if(shortcut==1)setCamera(!first);
             else if(shortcut==4)input(6,0,0,0,0,0);
+            else if(shortcut>=10){
+                if(!command(new int[]{37,35,38,39,40}[shortcut-10],""))
+                    android.widget.Toast.makeText(this,R.string.act_blocked,android.widget.Toast.LENGTH_SHORT).show();
+            }
             else{
                 if(menu==null)toggleMenu();
-                if(menu!=null)menu.open(new int[]{0,0,2,1,0,3,6,5}[shortcut]);
+                if(menu!=null)menu.open(new int[]{0,0,2,1,0,3,6,5,9,10}[shortcut]);
             }
         }
         return true;
