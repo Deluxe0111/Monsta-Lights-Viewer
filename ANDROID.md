@@ -1,10 +1,55 @@
-# Monsta Lights Android preview 0.14.0
+# Monsta Lights Android preview 0.15.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
-The avatar can appear incomplete to others. There is no RLVa enforcement,
-HUD, terrain, inventory browser or outfit editor in this build.
+The avatar can appear incomplete to others. RLVa support is opt-in and partial.
+There is no HUD renderer, terrain, inventory browser or outfit editor in this build.
+
+## RLVa preview
+
+Choose Settings → RLVa before login. Only enable this for objects you trust.
+The viewer accepts scripted commands from objects you own, including rezzed
+objects, via simulator OwnerSay. An enabled script can redirect what you type
+in Local to a script channel. Scripted sitting, standing, rotation and teleport
+require a second switch. Neither option is enabled by default.
+
+Use **Release all and disable RLVa** in that section to clear local rules,
+cancel pending named teleports and stop processing new commands. This does
+not undo a completed action, remove objects or change their saved state. An
+attachment may restore rules when the feature is re-enabled. The report
+shows received command and version/status reply counts, active issuers,
+rules and rejected behaviours. Rules belong to each object and last only
+for the session. A script's clear command clears its own rules.
+
+The implementation targets the desktop 3.4.3 / RLVa 2.4.2 protocol subset.
+Numeric version probes are compatibility values. Use @getcommand to check
+individual behaviours. Positive reply channels use ChatReply. MonstaCore's
+negative @versionnew and @versionnum probes use the simulator's negative
+dialog channel. No replies go to public chat or the debug channel.
+
+- Chat supports send and receive filtering, emotes, volume, channel rules,
+  redirection, per-resident IM exceptions, secure rules and distance ranges.
+- Interaction supports touch restrictions, sit and stand locks, maximum sit
+  and touch distance, attachment removal locks, Buy and object payment locks,
+  landmark teleport, location, nearby list, tag visibility and always-run.
+- Camera supports distance limits. The first active overlay can apply a
+  texture with alpha and tint over the world. Controls remain accessible.
+- Shared #RLV inventory, forced clothing changes, third-party relay, sphere
+  effects, environment changes, overlay tweening, automatic teleport offers,
+  full identity masking and automatic return on stand are not implemented.
+  Do not rely on the mobile build for a complete conversion sequence.
+
+### Device check
+
+On a test account, have an owned test attachment send @versionnew and
+@versionnum on its listen channel. Confirm the report counts two replies.
+Use @sendchannel_sec=n,sendchannel_sec:11=add and verify that /11 reaches
+the test listener and /12 is refused. Check that a second object's @clear
+does not lift the first object's rules. Test @detach=n on a child prim and
+verify that a separate attachment can still be removed. Check an overlay
+and camera limit, then use the release button. Confirm the view returns,
+the report clears and the attachment cannot reapply rules until re-enabled.
 
 ## Install and check input
 
