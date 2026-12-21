@@ -1,10 +1,46 @@
-# Monsta Lights Android preview 0.16.0
+# Monsta Lights Android preview 0.17.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. RLVa support is opt-in and partial.
-There is no HUD renderer, terrain, inventory browser or outfit editor in this build.
+There is no HUD renderer, terrain or whole-outfit replacement in this build.
+
+## Inventory (0.17.0)
+
+Open **Menu → Inventory** on the phone or the Thor menu display.
+The login folder list is searchable immediately. Search matches folder names
+across personal inventory and item names inside the open folder. Open a folder
+to fetch its items, 40 rows per page. Use Back to leave details, exit search
+or go to the parent. Refresh reloads that folder and Current Outfit.
+**In outfit** means the item is linked in Current Outfit. It does not verify
+that the simulator has rezzed an attachment or that it is visible.
+
+- Select an item for its type, description and item ID. Links load the target.
+  A landmark has a confirmed Teleport action.
+- Add or remove one owned clothing item or permanent object at a time.
+  Tap twice to confirm. These changes persist on the account. The viewer
+  changes individual Current Outfit links and requests a new appearance
+  after server readback. If verification fails, refresh before retrying.
+  The simulator may still reject a rez or fail to bake.
+- **Requests** receives direct resident and object inventory offers.
+  Accept sends the appropriate system folder ID, falling back to the root.
+  Nothing is automatically worn. Check the destination after delivery.
+- RLVa showinv hides the browser. recvshare blocks acceptance. Mobile
+  conservatively blocks the corresponding inventory operation for any
+  matching category of attachment or clothing lock, including partial locks.
+  The world wheel still checks the specific attachment.
+- No Library inventory, global item index, editing body parts, folder
+  replacement, automatic #RLV delivery, forced wear or asset previews yet.
+
+### Live checks
+
+Use a test account and a spare accessory. Open nested folders, search and page
+through a large folder. Verify Back, Refresh and Current Outfit on both
+displays. Add the accessory, verify its link in Current Outfit, then remove
+it there. Verify the original remains after relogging. Repeat with a clothing
+layer and check appearance from a second viewer. Try a locked attachment,
+decline an offer, then accept a separate test offer and verify delivery.
 
 ## RLVa preview
 
@@ -67,7 +103,7 @@ the report clears and the attachment cannot reapply rules until re-enabled.
 | Area | Mobile behavior | Still missing |
 | --- | --- | --- |
 | People | Nearby and Friends open a direct IM or show actions to invite or request a teleport. Nearby can offer friendship. Friends use the login list and simulator presence updates. Groups supports chat and active group selection. | Search, friend rights, group roles and invitations |
-| Requests | The Menu count leads to pending friendship, teleport and script prompts. The same window shows balance, transactions, alerts and teleport errors for this session. | Inventory offers, background notifications and offline retrieval |
+| Requests | The Menu count leads to pending friendship, teleport and script prompts. The same window shows balance, transactions, alerts and teleport errors for this session. | Group notices, background notifications and offline retrieval |
 | Script permissions | Review the object, owner and requested permissions. Accept requires a second tap. Unsupported combinations, debit and persistent experience access can only be declined. | Experience management, permissions history and individual permission selection |
 | Movement | Stand, sit on ground, jump, toggle flight, step up or down, return home, cancel an eligible teleport and release script controls. | Continuous altitude input and automated navigation |
 
@@ -75,8 +111,8 @@ The world wheel already handles object touch, sit, inspection, contents,
 payments, purchases, take/delete and attachment removal. Script dialogs and
 text boxes use the main screen. The next interaction gaps, in priority order, are
 
-1. Inventory delivery, browsing and wear/remove workflows. These also unblock
-   shared-folder RLVa commands. Receiving a folder is separate from wearing it.
+1. Shared folders and forced outfit workflows for RLVa, including delivery
+   into #RLV and scoped locks.
 2. Experience consent, revocation and clear warnings about persistent access.
 3. Group invitations with fee disclosure, notices and friend rights.
 4. Resident search and profile actions outside the nearby list.
