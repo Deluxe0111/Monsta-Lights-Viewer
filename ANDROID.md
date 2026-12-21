@@ -1,4 +1,4 @@
-# Monsta Lights Android preview 0.11.0
+# Monsta Lights Android preview 0.11.1
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
@@ -138,10 +138,15 @@ The counters cover this app process, including earlier logins.
    second account, then stop it and check that the pose clears. Switch
    first and third person and return from logout to the offline plaza.
    The preview uses the simulator's animation list and bundled walks and
-   runs. A missing clip can leave a neutral pose. The viewer applies worn mesh joint offsets
-   and locks. Only pelvis translation is enabled for animation tracks.
-   Check **Settings → Avatars and animation → Walk and run only** if custom poses distort a body.
-   This local playback switch leaves the simulator animation list alone.
+   runs. A missing clip can leave a neutral pose. Only pelvis translation
+   is enabled for animation tracks. Under **Settings → Avatars and animation**,
+   begin with **CPU skinning** on and **Allow worn meshes to change joints**
+   off. These defaults prioritise compatibility. CPU skinning can lower frame
+   rates in crowds. Some custom shapes may fit differently with joint changes off.
+   If the body still stretches, enable **Walk and run only** to isolate custom
+   poses. If stable at defaults, try GPU skinning by disabling CPU skinning,
+   then restore CPU skinning before testing mesh joint changes. Compare the same
+   two outfits at the same location. These controls affect local rendering only.
    Animation constraints and facial expression morphs are still pending.
    Clothing can clip. Colour maps are limited to 256 pixels with simple
    lighting and alpha cutouts. Turn a full circle within 24 metres of the centre and check for missing
