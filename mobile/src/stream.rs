@@ -89,6 +89,15 @@ impl Stream {
         self.fitting(net,id,lod,false,|_,_|true)
     }
 
+    // A nearby object that cannot fit at full detail competes for the
+    // same bounded slots as a first download. Distant requests must not
+    // keep it waiting for half of the entire queue to drain.
+    fn missing_detail(&self,id:Uuid,best:u8)->Option<Key>{
+        if self.waiting.len()>=self.settings.fetch as usize {return None}
+        (1..best).rev().map(|l|(id,l)).find(|key|!self.cache.contains_key(key)
+            && !self.retry.get(key).is_some_and(|t|t.elapsed()<Duration::from_secs(15)))
+    }
+
     pub fn fitting(&mut self,net:&NetClient,id:Uuid,lod:u8,allow_fetch:bool,fits:impl Fn(u8,&Model)->bool)->Option<(u8,&Model)> {
         self.clock+=1;
         self.enqueue(net,(id,lod));
@@ -97,9 +106,9 @@ impl Stream {
         let available=order.into_iter().find(|&l|self.cache.get(&(id,l)).is_some_and(|(m,_)|fits(l,m)));
         // Prefer a complete cheaper mesh over a few arbitrary faces. While
         // waiting, keep the existing per-face fallback for oversized objects.
-        if allow_fetch && available.is_none() && best>1 && self.waiting.len()<(self.settings.fetch as usize)/2 {
-            if let Some(lower)=(1..best).rev().find(|l|!self.cache.contains_key(&(id,*l))) {
-                self.enqueue(net,(id,lower));
+        if allow_fetch && available.is_none() {
+            if let Some(key)=self.missing_detail(id,best) {
+                self.enqueue(net,key);
             }
         }
         let level=available.unwrap_or(best);
@@ -221,6 +230,17 @@ fn offline_medium_lod_decodes_into_indexed_triangles() {
     let id = Uuid::from_u128(1);
     let mut stream = Stream::default();
     assert!(stream.receive(&net,(id,2),Stage::Header,data,0));
+    stream.settings.fetch=4;
+    for i in 1..=3 {
+        stream.waiting.insert(i,((Uuid::from_u128(10+i as u128),3),Stage::Header));
+    }
+    assert_eq!(stream.missing_detail(id,3),Some((id,1)));
+    stream.waiting.insert(4,((Uuid::from_u128(14),3),Stage::Header));
+    assert_eq!(stream.missing_detail(id,3),None);
+    stream.waiting.clear();
+    stream.retry.insert((id,1),Instant::now());
+    assert_eq!(stream.missing_detail(id,3),None);
+    stream.retry.clear();
     // Retain medium while high is pending, then select by distance.
     assert_eq!(stream.get(&net,id,3).unwrap().0,2);
     assert!(stream.receive(&net,(id,3),Stage::Header,data,0));

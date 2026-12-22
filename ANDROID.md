@@ -1,10 +1,14 @@
-# Monsta Lights Android preview 0.21.1
+# Monsta Lights Android preview 0.21.2
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. RLVa is on by default with partial command support.
 There is no HUD renderer, terrain or whole-outfit replacement in this build.
+
+## Indoor scenery regression (0.21.2)
+
+Use the same graphics preset and avatar as in 0.21.1. Check the lounge from the railing while stationary, then orbit, walk downstairs and return. Compare the sofa, chairs, plants and table at the same angle. Record whether missing parts reappear on rotation or only after waiting. The viewer again submits all admitted scenery, which may increase GPU work. A nearby mesh that needs a smaller level of detail can request it whenever a slot is available.
 
 ## Movement and battery test (0.21.1)
 

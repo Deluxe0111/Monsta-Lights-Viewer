@@ -1,5 +1,7 @@
 # Aurora Viewer architecture
 
+Android 0.21.2 restores the pre-0.21 scenery submission and simulator object refresh paths after an indoor visibility regression report. Smaller mesh levels for nearby objects can use any free request slot within the existing concurrency cap. Motion smoothing and adaptive pacing remain enabled.
+
 Android 0.21.1 computes conservative bounds when packing static scenery and tests them against the four side planes of the final camera each frame. Only entirely invisible batches skip submission. Streaming, avatar geometry, interaction and residency are independent of these tests.
 
 Android 0.21.0 keeps render scheduling independent of simulator updates. The primary menu reports coverage through command 61. Adaptive pacing considers local input, local travel and RLVa transitions. Remote animations keep redrawing at the idle cap. CPU skinning uses a separate 30 Hz clock. Travel predictions brake before correcting to the last confirmed position.

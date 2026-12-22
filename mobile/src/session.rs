@@ -540,10 +540,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                                 if last_walk.is_none() || frame.elapsed()>=Duration::from_millis(300){dirty=true;}
                                 last_walk=Some(Instant::now());
                             }
-                        }else if item.position!=u.position || item.rotation!=u.rotation ||
-                            (!item.avatar && u.state!=0 && item.point!=u.state.rotate_left(4)) {
-                            dirty=true;
-                        }
+                        }else{dirty=true;}
                         item.position = u.position;
                         item.rotation = u.rotation;
                         if !item.avatar && u.state!=0 {item.point=u.state.rotate_left(4);}
