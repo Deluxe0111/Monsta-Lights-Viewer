@@ -74,6 +74,9 @@ pub struct Motions {
     values:HashMap<Uuid,Vec<u8>>,
     bodies:HashMap<Uuid,(Arc<Shape>,Arc<Model>)>,
     playing:HashMap<Uuid,Vec<(Uuid,i32,Instant,Uuid)>>,
+    // Keep stopped sequence IDs until a fresh play replaces them. Reliable
+    // simulator snapshots can arrive after our parent changed.
+    stopped:HashMap<Uuid,Vec<(Uuid,i32)>>,
     travel:HashMap<Uuid,(Vec3,Option<Instant>,Instant)>,
     pending:HashMap<u64,Uuid>,
     assets:HashMap<Uuid,Arc<Animation>>,
@@ -100,16 +103,34 @@ impl Motions {
         self.values.insert(id,bytes.to_vec());
         self.bodies.remove(&id);
     }
+    pub fn release_seat(&mut self,id:Uuid,sources:&std::collections::HashSet<Uuid>)->Vec<Uuid>{
+        let Some(playing)=self.playing.get_mut(&id) else{return vec![]};
+        let mut stops=Vec::new();
+        let retired=self.stopped.entry(id).or_default();
+        playing.retain(|&(clip,seq,_,source)|{
+            if source.is_nil() || source==id || !sources.contains(&source){return true}
+            if !stops.contains(&clip){stops.push(clip);}
+            retired.push((clip,seq));
+            false
+        });
+        if retired.len()>128{retired.drain(..retired.len()-128);}
+        stops
+    }
     pub fn update(&mut self,id:Uuid,list:Vec<(Uuid,i32)>,sources:&[Uuid]) {
         if list.is_empty(){self.playing.remove(&id);return}
         if self.playing.len()>=512 && !self.playing.contains_key(&id){
-            if let Some(other)=self.playing.keys().next().copied(){self.playing.remove(&other);}
+            if let Some(other)=self.playing.keys().next().copied(){self.playing.remove(&other);self.stopped.remove(&other);}
         }
+        if self.stopped.len()>512{self.stopped.retain(|k,_|self.playing.contains_key(k));}
+        let stopped=self.stopped.get(&id);
         let old=self.playing.entry(id).or_default();
         let now=Instant::now();
-        *old=list.into_iter().take(64).enumerate().map(|(i,(clip,seq))|{
-            let start=old.iter().find(|t|t.0==clip && t.1==seq).map_or(now,|t|t.2);
-            (clip,seq,start,sources.get(i).copied().unwrap_or_default())
+        *old=list.into_iter().take(64).enumerate().filter_map(|(i,(clip,seq))|{
+            if stopped.is_some_and(|s|s.contains(&(clip,seq))){return None}
+            let prior=old.iter().find(|t|t.0==clip);
+            let start=prior.filter(|t|t.1==seq).map_or(now,|t|t.2);
+            let source=sources.get(i).copied().or_else(||prior.map(|t|t.3)).unwrap_or_default();
+            Some((clip,seq,start,source))
         }).collect();
     }
     pub fn accept(&mut self,r:FetchResult) {
@@ -316,6 +337,23 @@ mod tests {
         assert_ne!(a[RIG.names["mKneeLeft"]],b[RIG.names["mKneeLeft"]]);
         motions.update(id,vec![],&[]);
         assert!(!motions.playing.contains_key(&id));
+    }
+
+    #[test]
+    fn stand_retires_only_seat_sequences_even_after_sparse_updates(){
+        let mut m=Motions::default();
+        let [me,seat,child,ao,sit,hands,stand]=[1,2,3,4,5,6,7].map(Uuid::from_u128);
+        let sources=std::collections::HashSet::from([seat,child]);
+        m.update(me,vec![(sit,1),(hands,1),(stand,7)],&[seat,child,ao]);
+        let list=vec![(sit,2),(hands,2),(stand,7)];
+        m.update(me,list.clone(),&[seat]);
+        assert_eq!(m.release_seat(me,&sources),vec![sit,hands]);
+        m.update(me,list,&[seat,child,ao]);
+        assert_eq!(m.playing[&me].len(),1);
+        assert_eq!(m.playing[&me][0].0,stand);
+        assert!(m.release_seat(me,&sources).is_empty());
+        m.update(me,vec![(sit,3)],&[seat]);
+        assert_eq!(m.playing[&me][0].0,sit);
     }
 
     #[test]

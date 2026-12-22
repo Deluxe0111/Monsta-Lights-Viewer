@@ -45,7 +45,9 @@ impl Command {
             return None;
         }
         let (left, value) = text.split_once('=').unwrap_or((text, ""));
+        let (left,value)=(left.trim(),value.trim());
         let (name, option) = left.split_once(':').unwrap_or((left, ""));
+        let (name,option)=(name.trim(),option.trim());
         if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphabetic() || b == b'_') {
             return None;
         }
@@ -440,7 +442,9 @@ impl Rlva {
         let range = ranges
             .next()
             .map(|first| ranges.fold(first, |(min, max), r| (min.max(r.0), max.min(r.1))));
-        let within = range.is_some_and(|(min, max)| {
+        // A second object's distance allowance cannot lift a blanket block.
+        let blanket=self.rules_for(name,Uuid::nil()).any(|(_,option)|option.is_empty());
+        let within = !blanket && range.is_some_and(|(min, max)| {
             let d = distance.unwrap_or(f32::MAX);
             min < max && min <= d && d <= max
         });
@@ -707,6 +711,9 @@ impl Rlva {
         if self.rules_for("setcam_avdistmax",Uuid::nil()).any(|(_,v)|v.parse::<f32>()==Ok(0.)){return true}
         requested && !self.rules_for("setcam_avdistmin",Uuid::nil()).any(|(_,v)|v.parse::<f32>().is_ok_and(|v|v>0.))
     }
+    pub fn redirecting(&self)->bool{
+        self.has_options("redirchat") || self.has_options("rediremote")
+    }
     pub fn allow_im_event(&self,e:&NetEvent,me:Uuid)->bool{
         if !self.enabled{return true}
         match e {
@@ -721,6 +728,8 @@ impl Rlva {
         match cmd{
             NetCommand::SendIm{to,..}|NetCommand::SendImDialog{to,dialog:17,..}=>self.allows_im("sendim",*to),
             NetCommand::SendImDialog{to,dialog:15,..}=>self.allows_im("startim",*to),
+            NetCommand::ChatSession{session,method:aurora_net::SessionMethod::AcceptInvitation}=>self.allows_im("startim",*session) && self.allows_im("recvim",*session),
+            NetCommand::ChatReply{channel,..}=>self.allows_channel(*channel),
             NetCommand::ActivateGroup(_)=>!self.has("setgroup"),
             NetCommand::TeleportHome=>!self.has("tplm") && !self.has("tploc") && !(self.seated && self.has("unsit")),
             NetCommand::OfferTeleport{to,..}=>!self.has("showloc") && to.iter().all(|id|self.allows_im("sendim",*id)),
@@ -900,7 +909,11 @@ impl Rlva {
         let source=chat.source_id;
         for text in chat.message[1..].to_ascii_lowercase().split(',').take(256){
             if out.len()>=128{break}
-            let Some(c)=Command::parse(text.trim()) else{continue};
+            let token=text.trim().strip_prefix('@').unwrap_or(text.trim()).trim();
+            let Some(c)=Command::parse(token) else{
+                if self.rejected.len()<64 {self.rejected.insert("?".into());}
+                continue
+            };
             self.received=self.received.saturating_add(1);
             let accepted=match c.param {
                 Param::Add|Param::Remove|Param::Clear=>{
@@ -1126,6 +1139,53 @@ mod tests{
         send(&mut r,2,"@clear");
         assert!(r.allows_channel(11));
         assert!(r.outgoing_chat("hello",12,ChatType::Normal).is_empty());
+    }
+    #[test]
+    fn gag_routes_once_and_preserves_distinct_messages(){
+        let mut m=crate::menu::Menu::default();
+        m.rlv=enabled();
+        send(&mut m.rlv,1,"@redirchat:30001=add, @rediremote:30001=add");
+        send(&mut m.rlv,2,"@redirchat:30001=n");
+        assert!(m.command(2,"hello"));
+        assert!(m.command(2,"hello"));
+        assert_eq!(m.commands.len(),1);
+        assert!(matches!(m.commands.pop_front(),Some(NetCommand::ChatReply{channel:30001,message}) if message=="hello"));
+        let mut c=chat(1,"mmph");c.chat_type=ChatType::Normal;
+        assert!(!m.duplicate_relay(&c,c.owner_id));
+        assert!(m.duplicate_relay(&c,c.owner_id));
+        assert!(m.command(2,"/me waves"));
+        assert!(!m.duplicate_relay(&c,c.owner_id));
+        assert!(matches!(m.commands.pop_front(),Some(NetCommand::ChatReply{channel:30001,..})));
+        assert!(m.command(2,"/11 safeword"));
+        assert!(matches!(m.commands.pop_front(),Some(NetCommand::Chat{channel:11,..})));
+    }
+    #[test]
+    fn im_changes_affect_open_windows_invitations_and_distance_rules(){
+        let mut m=crate::menu::Menu::default();
+        m.rlv=enabled();
+        let peer=Uuid::from_u128(8);
+        let key=format!("d{peer}");
+        m.people=format!("Resident\t1\t{peer}");
+        assert!(m.command(12,&key));
+        send(&mut m.rlv,1,"@startim = n, @sendim=n, @recvim=n");
+        assert!(m.snapshot(8).contains("\t56\t"));
+        assert!(!m.command(13,&format!("{key}\tprivate")));
+        let event=NetEvent::InstantMessage(aurora_net::InstantMessage{
+            from_agent_id:peer,from_name:"Peer".into(),to_agent_id:Uuid::from_u128(100),dialog:0,
+            session_id:Uuid::from_u128(33),message:"private".into(),offline:false,from_group:false,
+            binary_bucket:Vec::new(),timestamp:0});
+        assert!(!m.rlv.allow_im_event(&event,Uuid::from_u128(100)));
+        send(&mut m.rlv,2,"@sendim:0;20=n");
+        m.rlv.distances.insert(peer,3.);
+        assert!(!m.rlv.allows_im("sendim",peer));
+        send(&mut m.rlv,1,&format!("@sendim:{peer}=add,startim:{peer}=add,recvim:{peer}=add"));
+        assert!(m.rlv.allow_im_event(&event,Uuid::from_u128(100)));
+        assert!(m.command(13,&format!("{key}\tallowed")));
+        send(&mut m.rlv,1,"@clear");
+        m.rlv.distances.insert(peer,23.);
+        assert!(!m.command(13,&format!("{key}\tblocked")));
+        send(&mut m.rlv,2,"@clear");
+        assert!(m.command(13,&format!("{key}\tallowed again")));
     }
     #[test]
     fn filters_before_history_and_rejects_blocked_im_before_echo(){

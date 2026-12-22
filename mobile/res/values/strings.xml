@@ -264,4 +264,7 @@
     <string name="bag_animation">Animation</string>
     <string name="bag_gesture">Gesture</string>
     <string name="seat_stats">Seat %1$s</string>
+    <string name="rlv_start_block">RLVa blocks starting this conversation.</string>
+    <string name="rlv_send_block">RLVa blocks sending messages here.</string>
+    <string name="rlv_recv_block">RLVa blocks incoming messages here.</string>
 </resources>

@@ -264,4 +264,7 @@
     <string name="bag_animation">アニメーション</string>
     <string name="bag_gesture">ジェスチャー</string>
     <string name="seat_stats">着席 %1$s</string>
+    <string name="rlv_start_block">RLVa により会話を開始できません。</string>
+    <string name="rlv_send_block">RLVa により送信できません。</string>
+    <string name="rlv_recv_block">RLVa により受信できません。</string>
 </resources>

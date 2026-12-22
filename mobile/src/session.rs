@@ -148,6 +148,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     let mut s=state();
                     let m=&mut s.menu;
                     m.bag.expire();
+                    if last_profile.elapsed().as_millis()>=400 {m.expire_relay();}
                     if let (Some(handle),Some(me))=(region,agent) {
                         m.rlv.seated=local.and_then(|k|world.nodes.get(&k)).is_some_and(|n|n.parent!=0);
                         m.ui.dispatch(&world,handle,me,&net,&m.rlv,origin);
@@ -191,10 +192,11 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 for cmd in commands {
                     if matches!(cmd,NetCommand::EditInventory{..}){outfit=None;}
                     if !state().menu.rlv.permit(&cmd){continue}
-                    if let NetCommand::Chat{message,channel,chat_type}=cmd {
-                        let sends=state().menu.rlv.outgoing_chat(&message,channel,chat_type);
-                        for send in sends {net.send(send);}
-                        continue
+                    // Menu::command already applied the speech policy. Check public
+                    // packets against newer rules without ever redirecting them twice.
+                    if let NetCommand::Chat{message,channel:0,chat_type}=&cmd {
+                        let check=state().menu.rlv.outgoing_chat(message,0,*chat_type);
+                        if !matches!(check.as_slice(),[NetCommand::Chat{message:m,channel:0,..}] if m==message){continue}
                     }
                     if matches!(cmd,NetCommand::TeleportLandmark(_)|NetCommand::TeleportHome|NetCommand::AcceptLure{..}) {teleport=Instant::now();}
                     net.send(cmd);
@@ -461,7 +463,9 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     && !state().menu.rlv.receive_chat(&mut c,me){continue}
                 if matches!(c.chat_type,aurora_net::ChatType::Normal|aurora_net::ChatType::Shout|aurora_net::ChatType::Whisper|aurora_net::ChatType::Region) {
                     let id=if matches!(c.source_type,aurora_net::ChatSourceType::Agent){c.source_id}else{uuid::Uuid::nil()};
-                    state().menu.line(id,&c.from_name,&c.message,matches!(c.source_type,aurora_net::ChatSourceType::Object));
+                    let mut s=state();
+                    if s.menu.duplicate_relay(&c,me){continue}
+                    s.menu.line(id,&c.from_name,&c.message,matches!(c.source_type,aurora_net::ChatSourceType::Object));
                 }
             }
             NetEvent::TeleportFailed{..}=>state().menu.teleport=2,
@@ -499,6 +503,10 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 for o in batch {
                     let id = o.local_id;
                     if Some(o.full_id) == agent {
+                        if let Some(previous)=local{
+                            let anims=world.leave_seat(previous,o.parent_id);
+                            if !anims.is_empty(){net.send(NetCommand::AgentAnimations{anims,start:false});}
+                        }
                         local = Some(id);
                         speed=if o.parent_id==0 {o.velocity} else {Vec3::ZERO};
                         moved=true;
@@ -536,6 +544,10 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 }
             }
             NetEvent::ObjectsKilled { handle, local_ids } if Some(handle) == region => {
+                if let Some(id)=local{
+                    let anims=world.remove_seat(id,&local_ids);
+                    if !anims.is_empty(){net.send(NetCommand::AgentAnimations{anims,start:false});}
+                }
                 for id in local_ids {
                     if world.nodes.get(&id).is_some_and(|n|Some(n.parent)==local && n.item.is_some()) { outfit=None; }
                     if let Some(n)=world.nodes.remove(&id){state().menu.rlv.forget(n.id);}

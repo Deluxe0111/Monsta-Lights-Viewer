@@ -141,6 +141,36 @@ fn seat(nodes:&HashMap<u32,Node>,avatar:&Node)->Option<(Uuid,Uuid)>{
     Some((part.id,root.id))
 }
 
+fn link_root(nodes:&HashMap<u32,Node>,mut id:u32)->Option<u32>{
+    for _ in 0..12{
+        let n=nodes.get(&id)?;
+        if n.avatar{return None}
+        if n.parent==0{return Some(id)}
+        id=n.parent;
+    }
+    None
+}
+
+impl World {
+    pub fn leave_seat(&mut self,avatar:u32,new_parent:u32)->Vec<Uuid>{
+        let Some(n)=self.nodes.get(&avatar) else{return vec![]};
+        if !n.avatar || n.parent==0 || n.parent==new_parent{return vec![]}
+        let Some(root)=link_root(&self.nodes,n.parent) else{return vec![]};
+        let sources=self.nodes.iter().filter_map(|(&key,o)|
+            (link_root(&self.nodes,key)==Some(root)).then_some(o.id)).collect();
+        self.motions.release_seat(n.id,&sources)
+    }
+
+    pub fn remove_seat(&mut self,avatar:u32,killed:&[u32])->Vec<Uuid>{
+        let Some(n)=self.nodes.get(&avatar) else{return vec![]};
+        if n.parent==0 || !(killed.contains(&n.parent) || link_root(&self.nodes,n.parent).is_some_and(|k|killed.contains(&k))){return vec![]}
+        let Some((pose,_))=resolve(&self.nodes,avatar,0) else{return vec![]};
+        let stops=self.leave_seat(avatar,0);
+        if let Some(n)=self.nodes.get_mut(&avatar){n.parent=0;n.position=pose.p;n.rotation=pose.q;}
+        stops
+    }
+}
+
 pub fn agent_position(nodes:&HashMap<u32,Node>,id:u32) -> Option<Vec3> {
     resolve(nodes,id,0).map(|r| r.0.p)
 }
@@ -590,6 +620,21 @@ mod tests {
         assert_eq!(detail(20.,2.,false,24.),3);
         assert_eq!(detail(24.,0.1,false,24.),3);
         assert_eq!(detail(60.,1.,false,24.),1);
+    }
+    #[test]
+    fn leaving_linked_furniture_excludes_wearables(){
+        let mut w=World::default();
+        for (id,parent,avatar) in [(1,0,false),(2,1,false),(3,1,false),(4,2,true),(5,4,false)]{
+            let mut n=node(parent,Vec3::X);
+            n.avatar=avatar;n.id=Uuid::from_u128(id as u128);
+            w.nodes.insert(id,n);
+        }
+        let [part,me,ao,sit,walk]=[3,4,5,6,7].map(Uuid::from_u128);
+        w.motions.update(me,vec![(sit,1),(walk,1)],&[part,ao]);
+        assert!(w.leave_seat(4,2).is_empty());
+        assert_eq!(w.remove_seat(4,&[1]),vec![sit]);
+        assert_eq!(w.nodes[&4].parent,0);
+        assert_eq!(w.nodes[&4].position,Vec3::X*3.);
     }
     #[test]
     fn seated_local_uses_linkset_and_sit_target_even_when_orbiting(){

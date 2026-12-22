@@ -53,9 +53,16 @@ impl Inbox {
         self.threads.last_mut()
     }
 
-    pub fn tabs(&self)->String {
-        self.threads.iter().map(|t|format!("{}\t{}\t{}\t{}\t{}",t.key(),if t.group {t.name.clone()}else{self.names.label(t.id,&t.name)},t.total,t.state(),
-            if self.icons.contains_key(&t.picture){t.picture}else{Uuid::nil()}))
+    #[cfg(test)]
+    pub fn tabs(&self)->String {self.live_tabs(&crate::rlv::Rlva::default())}
+    pub fn live_tabs(&self,r:&crate::rlv::Rlva)->String {
+        self.threads.iter().map(|t|{
+            let mut status=t.state();
+            if !r.allows_im("sendim",t.id){status|=8;}
+            if !r.allows_im("recvim",t.id){status|=16;}
+            if !r.allows_im("startim",t.id) && !self.started(&t.key()){status|=32;}
+            format!("{}\t{}\t{}\t{}\t{}",t.key(),if t.group {t.name.clone()}else{self.names.label(t.id,&t.name)},t.total,status,
+            if self.icons.contains_key(&t.picture){t.picture}else{Uuid::nil()})})
             .collect::<Vec<_>>().join("\n")
     }
     pub fn available(&self)->String{
@@ -68,6 +75,9 @@ impl Inbox {
     pub fn tail(&self,index:usize,n:usize)->String{
         self.threads.get(index).map(|t|t.lines.iter().skip(t.lines.len().saturating_sub(n))
             .map(|(id,name,body)|format!("{}\t{}",self.names.label(*id,name),body)).collect::<Vec<_>>().join("\n")).unwrap_or_default()
+    }
+    pub fn started(&self,key:&str)->bool{
+        self.threads.iter().any(|t|t.key()==key && t.status==Status::Ready && t.total>0)
     }
     pub fn active(&self,key:&str)->bool{
         self.threads.iter().any(|t|t.key()==key && t.status==Status::Ready)

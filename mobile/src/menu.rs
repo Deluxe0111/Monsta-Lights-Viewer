@@ -18,6 +18,8 @@ pub struct Menu {
     pub location:String,
     pub ui:crate::interaction::Ui,
     pub rlv:crate::rlv::Rlva,
+    redirected:Option<(std::time::Instant,String)>,
+    echo:Option<(std::time::Instant,Uuid,String,String)>,
     chat:VecDeque<(bool,Uuid,String,String)>,
     pub hide_objects:bool,
     pub speech:i32,
@@ -37,7 +39,7 @@ impl Menu {
                 tail.reverse();tail.join("\n")
             }
             200..=263=>self.inbox.tail((page-200) as usize,3),
-            8=>self.inbox.tabs(),
+            8=>self.inbox.live_tabs(&self.rlv),
             9=>self.inbox.available(),
             100..=163=>self.inbox.history((page-100) as usize),
             1 if !self.rlv.has("shownearby")=>self.people.clone(),
@@ -69,7 +71,8 @@ impl Menu {
                     let key=value.split('\t').next().unwrap_or_default();
                     let Some(id)=key.get(1..).and_then(|s|Uuid::parse_str(s).ok()) else{return false};
                     if kind==13 && !self.rlv.allows_im("sendim",id){return false}
-                    if kind==12 && !self.inbox.active(key) && !self.rlv.allows_im("startim",id){return false}
+                    if !self.inbox.started(key) && !self.rlv.allows_im("startim",id){return false}
+                    if kind==12 && key.starts_with('g') && !self.inbox.active(key) && !self.rlv.allows_im("recvim",id){return false}
                 }
                 if kind==12 && let Some(id)=value.strip_prefix('d').and_then(|s|Uuid::parse_str(s).ok())
                     && self.actions.friends.contains_key(&id){
@@ -92,6 +95,12 @@ impl Menu {
                 };
                 let sends=self.rlv.outgoing_chat(message,channel,kind);
                 if sends.is_empty() || self.commands.len()+sends.len()>128{return false}
+                if matches!(sends.first(),Some(NetCommand::ChatReply{..})){
+                    // Ignore a second submit callback for the same redirected line.
+                    if self.redirected.as_ref().is_some_and(|(at,last)|at.elapsed().as_millis()<250 && last==value){return true}
+                    self.redirected=Some((std::time::Instant::now(),value.to_owned()));
+                    self.echo=None;
+                }
                 self.commands.extend(sends);
             }
             3 if !self.pending=>{self.requested=true;self.failed=false;}
@@ -108,6 +117,19 @@ impl Menu {
     #[cfg(test)]
     pub fn receive(&mut self,name:&str,message:&str,object:bool) {
         self.line(Uuid::nil(),name,message,object);
+    }
+    pub fn expire_relay(&mut self){
+        if !self.rlv.redirecting() || self.redirected.as_ref().is_some_and(|(at,_)|at.elapsed().as_secs()>=4){
+            self.redirected=None;self.echo=None;
+        }
+    }
+    pub fn duplicate_relay(&mut self,c:&aurora_net::ChatMessage,me:Uuid)->bool{
+        if !self.rlv.redirecting() || c.owner_id!=me || c.source_type!=aurora_net::ChatSourceType::Object
+            || !self.redirected.as_ref().is_some_and(|(at,_)|at.elapsed().as_secs()<4){return false}
+        if self.echo.as_ref().is_some_and(|(at,id,name,line)|at.elapsed().as_millis()<500
+            && *id==c.source_id && name==&c.from_name && line==&c.message){return true}
+        self.echo=Some((std::time::Instant::now(),c.source_id,c.from_name.clone(),c.message.clone()));
+        false
     }
     pub fn line(&mut self,id:Uuid,name:&str,message:&str,object:bool) {
         if message.is_empty() {return;}

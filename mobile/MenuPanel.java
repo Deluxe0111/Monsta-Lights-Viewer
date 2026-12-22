@@ -277,11 +277,15 @@ final class MenuPanel extends LinearLayout {
             case 2:
                 if(page==8){
                     data=data.substring(data.indexOf('\n')+1);
-                    boolean ready=tab.status==0;
+                    int state=tab.status&7;
+                    boolean ready=state==0 && (tab.status&(8|32))==0;
+                    if((tab.status&32)!=0)notice(R.string.rlv_start_block);
+                    if((tab.status&8)!=0)notice(R.string.rlv_send_block);
+                    if((tab.status&16)!=0)notice(R.string.rlv_recv_block);
                     compose.setEnabled(ready);footer.getChildAt(1).setEnabled(ready);
-                    if(tab.status==1)notice(R.string.im_joining);
-                    if(tab.status==3)notice(R.string.im_closed);
-                    if(tab.status==4 || tab.status==2)line(button(R.string.im_retry,v->thread(destination)));
+                    if(state==1)notice(R.string.im_joining);
+                    if(state==3)notice(R.string.im_closed);
+                    if((state==4 || state==2) && (tab.status&(16|32))==0)line(button(R.string.im_retry,v->thread(destination)));
                 }
                 if(data.isEmpty())notice(page==8?R.string.im_empty:R.string.chat_empty);
                 else for(String entry:data.split("\n")) {

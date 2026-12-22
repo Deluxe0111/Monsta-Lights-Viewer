@@ -264,4 +264,7 @@
     <string name="bag_animation">Animation</string>
     <string name="bag_gesture">Geste</string>
     <string name="seat_stats">Siège %1$s</string>
+    <string name="rlv_start_block">RLVa bloque cette nouvelle conversation.</string>
+    <string name="rlv_send_block">RLVa bloque l’envoi de messages ici.</string>
+    <string name="rlv_recv_block">RLVa bloque les messages entrants ici.</string>
 </resources>
