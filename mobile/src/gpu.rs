@@ -66,6 +66,28 @@ fn place(mut item:crate::world::Instance,root:(Vec3,Quat),joint:Option<(Mat4,Vec
 
 use crate::world::{FaceKey,Block,Batch};
 
+// Use the actual camera, including orbit, detached view and travel smoothing.
+// Keep the near and far depth tests on the GPU (infinite reverse Z).
+fn side_planes(matrix:Mat4)->[glam::Vec4;4]{
+    let m=matrix.transpose();
+    let (x,y,w)=(m.x_axis,m.y_axis,m.w_axis);
+    [w+x,w-x,w+y,w-y].map(|p|p/p.truncate().length())
+}
+
+fn outside(planes:&[glam::Vec4;4],spheres:&[glam::Vec4])->bool{
+    spheres.iter().all(|s|planes.iter().any(|p|p.dot(s.truncate().extend(1.)) < -s.w))
+}
+
+#[test]
+fn scenery_culling_keeps_crossing_faces_and_shared_instances(){
+    let planes=side_planes(Mat4::IDENTITY);
+    let behind=Vec3::new(-4.,0.,0.).extend(0.5);
+    let wall=Vec3::new(3.,0.,0.).extend(2.1);
+    assert!(outside(&planes,&[behind]));
+    assert!(!outside(&planes,&[behind,wall]));
+    assert!(!outside(&side_planes(Mat4::from_translation(Vec3::X*4.)),&[behind]));
+}
+
 struct Slot {
     block:std::sync::Weak<Block>,
     base:i32,
@@ -438,7 +460,10 @@ impl Gpu {
                 if let (Some(scene),Some((vb,ib)))=(&self.cpu_scene,&self.scenery.buffers) {
                     pass.set_vertex_buffer(0,vb.slice(..));
                     pass.set_index_buffer(ib.slice(..),w::IndexFormat::Uint32);
+                    let planes=side_planes(matrix);
                     for (key,instances) in &scene.static_draws {
+                        let range=instances.start as usize..instances.end as usize;
+                        if scene.bounds.get(range).is_some_and(|bounds|outside(&planes,bounds)){continue}
                         let slot=&self.scenery.slots[key];
                         pass.draw_indexed(slot.indices.clone(),slot.base,instances.clone());
                     }
@@ -566,7 +591,7 @@ fn textured_triangle_readback() {
     let mut snapshot=Batch::default();
     for face in 0..2 {
         let key=(Uuid::nil(),1,face);
-        snapshot.scenery.insert(key,Arc::new(Block{points:vertices.to_vec(),indices:vec![0,1,2]}));
+        snapshot.scenery.insert(key,Arc::new(Block{extent:Vec3::splat(3.),points:vertices.to_vec(),indices:vec![0,1,2]}));
         snapshot.static_draws.push((key,1..2));
     }
     pool.sync(&device,&queue,&snapshot);

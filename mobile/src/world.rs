@@ -76,6 +76,7 @@ type Key = (bool,bool,Uuid,usize,usize,usize,Option<usize>);
 pub type FaceKey=(Uuid,usize,usize);
 #[derive(Default)]
 pub struct Block {
+    pub extent:Vec3,
     pub points:Vec<Vertex>,
     pub indices:Vec<u32>,
 }
@@ -98,6 +99,7 @@ pub struct Batch {
     pub instances: Vec<Instance>,
     pub draws: Vec<Draw>,
     pub scenery:HashMap<FaceKey,Arc<Block>>,
+    pub bounds:Vec<glam::Vec4>,
     pub static_draws:Vec<(FaceKey,std::ops::Range<u32>)>,
     pub sources:Vec<(Uuid,i32,usize)>,
     pub tags:Vec<(Uuid,String,String,f32)>,
@@ -277,7 +279,8 @@ impl Batch {
                 };
                 if look.actor.is_none() && !look.body && look.node.is_some() {
                     let block=self.scenery.entry((key.2,key.3,i)).or_insert_with(|| {
-                        let mut block=Block {points:Vec::with_capacity(f.points.len()),indices:Vec::with_capacity(f.indices.len())};
+                        let extent=f.points.iter().fold(Vec3::ZERO,|e,p|e.max(Vec3::from_array(*p).abs()));
+                        let mut block=Block {extent,points:Vec::with_capacity(f.points.len()),indices:Vec::with_capacity(f.indices.len())};
                         pack(&mut block.points,&mut block.indices);
                         Arc::new(block)
                     });
@@ -316,6 +319,15 @@ impl Batch {
             let instances=start..self.instances.len() as u32;
             let key=(asset,level,face);
             if actor.is_none() && !body && self.scenery.contains_key(&key) {
+                // Conservative origin-centred spheres include off-centre faces and
+                // nonuniform scale. Rotation does not change the resulting radius.
+                let extent=self.scenery[&key].extent;
+                self.bounds.resize(start as usize,glam::Vec4::ZERO);
+                for item in &self.instances[start as usize..] {
+                    let scale=glam::Vec4::from_array(item[2]).truncate();
+                    let p=glam::Vec4::from_array(item[0]).truncate();
+                    self.bounds.push(p.extend((extent*scale).length()+0.02));
+                }
                 self.static_draws.push((key,instances));
             } else {
                 self.draws.push((indices,instances,own));
@@ -698,6 +710,13 @@ mod tests {
         });
         assert!(result.draws.iter().any(|d|d.2));
         assert!(result.static_draws.iter().any(|d|d.1.len()==2));
+        for (_,range) in &result.static_draws {
+            for i in range.clone().map(|i|i as usize) {
+                let bound=result.bounds[i];
+                assert!(bound.w>0. && bound.is_finite());
+                assert_eq!(bound.truncate(),glam::Vec4::from_array(result.instances[i][0]).truncate());
+            }
+        }
         for (_,range,_) in &result.draws {
             let actors=range.clone().filter(|i|result.instances[*i as usize][4][3]>0.).count();
             assert!(actors==0 || actors==range.len(),"body geometry mixed with scenery");

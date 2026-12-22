@@ -89,11 +89,13 @@ final class WorldOverlay extends FrameLayout {
         tags="";for(TextView t:cards)t.setVisibility(GONE);
     }
     private final Runnable refresh=new Runnable(){
+        private int quiet;
         public void run(){
             if(host.online()){
                 updateOverlay(ViewerActivity.panel(15));
                 String rows=ViewerActivity.panel(300);
-                if(!rows.equals(tags)){tags=rows;showTags(rows);}
+                if(!rows.equals(tags)){tags=rows;showTags(rows);quiet=0;}
+                else if(quiet<20)quiet++;
                 if(waiting!=0){
                     String res=ViewerActivity.panel(301);
                     if(res.startsWith(token+"\t")){
@@ -109,7 +111,7 @@ final class WorldOverlay extends FrameLayout {
             }else if(!overlayKey.isEmpty() || !tags.isEmpty() || wheel!=null || dialog!=null){
                 stop();
             }
-            postDelayed(this,host.online()?50:400);
+            postDelayed(this,!host.online()?400:waiting==0 && quiet>=20?100:50);
         }
     };
     private GradientDrawable bg(int colour,float radius){

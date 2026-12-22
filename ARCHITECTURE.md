@@ -1,5 +1,7 @@
 # Aurora Viewer architecture
 
+Android 0.21.1 computes conservative bounds when packing static scenery and tests them against the four side planes of the final camera each frame. Only entirely invisible batches skip submission. Streaming, avatar geometry, interaction and residency are independent of these tests.
+
 Android 0.21.0 keeps render scheduling independent of simulator updates. The primary menu reports coverage through command 61. Adaptive pacing considers local input, local travel and RLVa transitions. Remote animations keep redrawing at the idle cap. CPU skinning uses a separate 30 Hz clock. Travel predictions brake before correcting to the last confirmed position.
 
 Android 0.20.0 keeps viewer settings device-wide. Each saved login has a random row ID with separately encrypted name and password fields. Android Keystore AES-GCM binds each ciphertext to its row and field. The picker reads names only. An opt-in save stages encrypted data and commits both fields together once phase 3 confirms arrival. MFA codes are excluded. CI uses a separate PKCS12 signing identity for Update artifacts. Disposable builds are labelled separately and must never replace an installed Update build.
