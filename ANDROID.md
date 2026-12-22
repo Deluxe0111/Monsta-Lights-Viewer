@@ -1,10 +1,29 @@
-# Monsta Lights Android preview 0.18.1
+# Monsta Lights Android preview 0.19.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
-The avatar can appear incomplete to others. RLVa support is opt-in and partial.
+The avatar can appear incomplete to others. RLVa is on by default with partial command support.
 There is no HUD renderer, terrain or whole-outfit replacement in this build.
+
+## Vision and camera checks (0.19.0)
+
+- Open **RLVa** from the grid. Compare the restriction and exception lists
+  with your script. Try starting a blocked IM and teleporting home or via
+  a landmark. Check that the message identifies RLVa.
+- With a trusted attachment, test a clear centre and a dark exterior using
+  `@setsphere=n,setsphere_distmin:1=force,setsphere_distmax:3=force,setsphere_valuemin:0=force`.
+  Walk towards a wall, switch to first person, then release with `@setsphere=y`.
+  Compare pixelation, colour separation and the two blur modes on Thor.
+  Check a second issuer survives clearing the first.
+- Test `@camtextures:<uuid>=n` on legacy and PBR objects, then release
+  with the same UUID and `=y`. Check that worn clothing is unchanged.
+- In **Camera**, adjust distance, field of view, height and shoulder.
+  Choose **Detach camera**. Steer with right stick or look drag and move
+  with left stick or movement drag. Aim up or down to change altitude.
+  Verify the avatar stays put. **Return to avatar** resumes follow mode.
+  Test a camera lock while detached and verify the view snaps back.
+- Try emergency release, relaunch and confirm RLVa remains off.
 
 ## Stand-up and RLVa checks (0.18.1)
 
@@ -85,11 +104,12 @@ decline an offer, then accept a separate test offer and verify delivery.
 
 ## RLVa preview
 
-Choose Settings → RLVa before login. Only enable this for objects you trust.
+RLVa starts enabled on fresh installs. Disable it in Settings → RLVa before
+login if you have untrusted objects. Saved choices take precedence.
 The viewer accepts scripted commands from objects you own, including rezzed
 objects, via simulator OwnerSay. An enabled script can redirect what you type
 in Local to a script channel. Scripted sitting, standing, rotation and teleport
-require a second switch. Neither option is enabled by default.
+require a second switch, which defaults off.
 
 Use **Release all and disable RLVa** in that section to clear local rules,
 cancel pending named teleports and stop processing new commands. This does
@@ -112,8 +132,10 @@ dialog channel. No replies go to public chat or the debug channel.
   landmark teleport, location, nearby list, tag visibility and always-run.
 - Camera supports distance limits. The first active overlay can apply a
   texture with alpha and tint over the world. Controls remain accessible.
-- Shared #RLV inventory, forced clothing changes, third-party relay, sphere
-  effects, environment changes, overlay tweening, automatic teleport offers,
+- Up to six vision spheres use scene depth and support distance ramps,
+  origin, extension, tint, blur, chromatic aberration, pixelation and tweening.
+  Object map replacement uses a neutral fallback while streaming.
+- Shared #RLV inventory, forced clothing changes, third-party relay, environment changes, overlay tweening, automatic teleport offers,
   full identity masking and automatic return on stand are not implemented.
   Do not rely on the mobile build for a complete conversion sequence.
 

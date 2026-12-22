@@ -1,5 +1,7 @@
 # Aurora Viewer architecture
 
+Android 0.19.0 shares the desktop RLVa sphere shader. The mobile wgpu 24 adapter allocates intermediate targets only during effects. Reverse-Z reconstruction uses the inverse camera matrix before scenery rebasing, so the local avatar is at zero. Each issuer owns its own modifier state. Camera texture rules reserve a streamed layer before scenery selection. Detached movement sends zero walking axes and offsets the simulator interest camera alongside the rendered view. Camera locks restore follow mode.
+
 Android retains animation sources across sparse updates and retires clip/sequence pairs on a confirmed change of seat parent. The grid thread requests stops for the local avatar's former furniture linkset, excluding avatar branches. IM tab status reserves the low three bits for session state and bits 3–5 for send, receive and start restrictions. The network and history checks remain independent of the UI.
 
 The mobile renderer stores colour maps in two 256-layer banks. Slot zero is solid colour. Slots 256–511 start at mip one on CPU and GPU. The shader uses explicit gradients across the bank selection. Local seated transforms come from the resolved parent chain rather than walking yaw. Animation source IDs break equal-priority ties, and the seat counter reports loaded versus selected clips.
