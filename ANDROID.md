@@ -1,10 +1,60 @@
-# Monsta Lights Android preview 0.19.0
+# Monsta Lights Android preview 0.20.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. RLVa is on by default with partial command support.
 There is no HUD renderer, terrain or whole-outfit replacement in this build.
+
+## One-time setup for in-place updates (0.20.0)
+
+The 0.19.0 preview used a temporary CI certificate that cannot be reused.
+Keep it installed until you have the first **Monsta-Lights-Update-arm64**
+artifact. Record any custom settings before the one-time uninstall.
+Do not install a **Disposable** build to start saving accounts.
+
+1. On a trusted Windows PC, install [GitHub CLI](https://cli.github.com/)
+   and run `gh auth login` with an account authorised to manage the
+   repository's Actions secrets and rerun workflows.
+2. Download **Monsta-Lights-Disposable-arm64** from the latest successful
+   Monsta Android run on feat/android-port. Extract and review
+   **Setup-Updates.ps1**. In Windows PowerShell run it from the extracted
+   folder with `.\Setup-Updates.ps1`. If Windows blocks downloaded scripts,
+   inspect the script before using `Unblock-File .\Setup-Updates.ps1`.
+3. Check the repository and build shown. For first setup only, type
+   **CREATE**, then **UPLOAD**. The script keeps the private signing
+   certificate in Current User → Personal, stores a PKCS12 signing bundle
+   in the MONSTA_ANDROID_SIGNING Actions secret and requests a rebuild.
+   It refuses to overwrite an existing secret. Only grant workflow editing
+   and repository write access to people trusted with this signing identity.
+4. In certmgr.msc export **Monsta Lights Android Update Signing v1** with
+   its private key to a password-protected PFX. Keep an offline backup and
+   protect the password separately. Losing all copies prevents updates.
+   If the secret ever disappears, restore the original identity. Never
+   generate another key for an existing installation.
+5. Download **Monsta-Lights-Update-arm64** from the successful rerun
+   and extract **Monsta-Lights.apk**. Uninstall the old disposable preview
+   once. Install the new APK. On subsequent releases open the new Update
+   APK and choose Update. If Android refuses, check version and certificate
+   before doing anything else. Uninstalling or clearing storage erases the
+   saved accounts, application settings and cache.
+
+## Saved avatars
+
+- On first login, tick **Save or update this login on this device**. Wait
+  for Online. Log out and repeat with the second avatar. Settings are shared
+  on this installation. Saved logins are separate and optional.
+- Choose **Saved avatars**, select a name and leave Password blank to use
+  the saved password. Enter a fresh MFA code when required. To change the
+  saved password, type the new one and tick the save box again. A failed
+  login should leave the previous entry intact. Editing the name drops the
+  saved password selection. **Forget login** removes only the selected row.
+- Anyone using the unlocked device can select saved logins. Avoid saving
+  accounts on shared devices. The app does not save MFA codes or back up
+  the account store. If a record is unavailable, remove it and sign in again.
+- Test an in-place update with two saved avatars, a changed camera distance
+  and an explicit RLVa choice. Confirm all survive an update, check both
+  accounts and verify forgetting one leaves the other intact.
 
 ## Vision and camera checks (0.19.0)
 
@@ -152,9 +202,7 @@ the report clears and the attachment cannot reapply rules until re-enabled.
 
 ## Install and check input
 
-1. Open the **Monsta Android** run for the branch, download **Monsta-Lights-arm64**
-   and extract **Monsta-Lights.apk**. Each CI build uses a fresh test key.
-   Uninstall the older preview before installing a new CI build.
+1. Follow the one-time setup above. Use the Update artifact for later builds.
 2. In the plaza, walk with the left stick and look with the right. Try both at
    once and release both. The camera should stop. Repeat by dragging on the
    left and right halves of the screen. The sticks use a radial dead zone.
@@ -347,7 +395,7 @@ The counters cover this app process, including earlier logins.
 
 1. Log out of other viewers for the same account. Tap **Log in** and use
    the account name, password and a fresh authenticator code if enabled.
-   Enter them only in the app. There is no remember-password option.
+   Enter them only in the app. Saving the login is optional.
    **Refresh appearance and wear missing Current Outfit attachments** is
    off by default. Enabling it requests a server appearance refresh and
    can wear objects visible to others, including scripted items. Use it

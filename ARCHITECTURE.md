@@ -1,5 +1,7 @@
 # Aurora Viewer architecture
 
+Android 0.20.0 keeps viewer settings device-wide. Each saved login has a random row ID with separately encrypted name and password fields. Android Keystore AES-GCM binds each ciphertext to its row and field. The picker reads names only. An opt-in save stages encrypted data and commits both fields together once phase 3 confirms arrival. MFA codes are excluded. CI uses a separate PKCS12 signing identity for Update artifacts. Disposable builds are labelled separately and must never replace an installed Update build.
+
 Android 0.19.0 shares the desktop RLVa sphere shader. The mobile wgpu 24 adapter allocates intermediate targets only during effects. Reverse-Z reconstruction uses the inverse camera matrix before scenery rebasing, so the local avatar is at zero. Each issuer owns its own modifier state. Camera texture rules reserve a streamed layer before scenery selection. Detached movement sends zero walking axes and offsets the simulator interest camera alongside the rendered view. Camera locks restore follow mode.
 
 Android retains animation sources across sparse updates and retires clip/sequence pairs on a confirmed change of seat parent. The grid thread requests stops for the local avatar's former furniture linkset, excluding avatar branches. IM tab status reserves the low three bits for session state and bits 3–5 for send, receive and start restrictions. The network and history checks remain independent of the UI.
