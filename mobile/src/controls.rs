@@ -115,11 +115,15 @@ impl Camera {
     }
 
     pub fn advance(&mut self, seconds: f32, aspect: f32) -> Mat4 {
+        let mut free=false;
         let requested_first=self.first;
         if self.live {
             let mut s=crate::session::state();
             if let Some(yaw)=s.menu.rlv.yaw.take(){self.facing=yaw;self.yaw=yaw;}
-            self.first=s.menu.rlv.allow_first(requested_first);
+            if s.menu.rlv.locked() {s.menu.detached=false;}
+            free=s.menu.detached;
+            if !free {s.menu.eye=None;}
+            self.first=!free && s.menu.rlv.allow_first(requested_first);
             s.menu.rlv.camera=if self.first{0.}else{self.settings.boom_m()};
         }
         let gain=self.settings.pad_speed as f32/100.;
@@ -129,7 +133,7 @@ impl Camera {
         let forward = Vec2::new(s, c);
         let velocity = Vec2::new(c, -s) * self.axes().x - forward * self.axes().y;
         if self.live {
-            let axes=self.steering(seconds);
+            let axes=if free{Vec2::ZERO}else{self.steering(seconds)};
             let mut s = crate::session::state();
             if let (Some(target),Some(origin))=(s.menu.ui.focus.take(),s.origin) {
                 let delta=target-origin-Vec3::Z*0.65;
@@ -143,7 +147,14 @@ impl Camera {
             self.position = (self.position + velocity * seconds.min(0.1) * 4.).clamp_length_max(11.3);
         }
         let dir = (forward * self.pitch.cos()).extend(self.pitch.sin());
-        let eye = if self.live { eye_offset(dir, self.first,self.settings) } else { self.position.extend(1.65) };
+        let mut eye = if self.live { eye_offset(dir, self.first,self.settings) } else { self.position.extend(1.65) };
+        if free {
+            let mut state=crate::session::state();
+            let delta=Vec3::new(c,-s,0.)*self.axes().x-dir*self.axes().y;
+            eye=(state.menu.eye.unwrap_or(eye)+delta*seconds.min(0.1)*6.).clamp_length_max(self.settings.draw as f32);
+            state.menu.eye=Some(eye);
+            state.menu.rlv.camera=eye.length();
+        }
         self.first=requested_first;
         let view = glam::camera::rh::view::look_at_mat4(eye, eye + dir, Vec3::Z);
         glam::camera::rh::proj::directx::perspective_infinite_reverse((self.settings.fov as f32).to_radians(), aspect, 0.07) * view

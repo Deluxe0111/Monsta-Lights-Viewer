@@ -237,7 +237,7 @@ impl Batch {
                 (f.points.len()>budget.0 || f.indices.len()>budget.1 || self.groups.len()>=12288) { continue; }
             let mat = look.node.and_then(|n|n.materials.iter().find(|(face,_)| *face as usize==i).map(|x|x.1));
             let ov = look.overrides.and_then(|v|v.get(&(i as u8)));
-            let paint = if look.body {
+            let mut paint = if look.body {
                 let mut tf=aurora_prim::TextureFace::default();
                 if let Some(face)=look.bakes.and_then(|te|te.faces.get(i+8)) {tf=*face;}
                 let mut body=images.surface(net,&mut self.used,tf,None,None,None);
@@ -248,6 +248,7 @@ impl Batch {
                 images.surface(net,&mut self.used,tf,mat,ov,look.bakes)
             } else { Paint::legacy(Default::default()) };
             if paint.hidden { continue; }
+            if look.actor.is_none() && !look.body {images.replace_object(net,&mut self.used,&mut paint);}
             let colour = if look.body && paint.layer==0 { Vec3::new(0.48,0.51,0.60) } else { paint.colour };
             let [u,v,layer,cutoff]=paint.uv([0.,0.]);
             let a=paint.uv([1.,0.]);
@@ -357,6 +358,7 @@ impl World {
     fn build_with_budget(&mut self,net:&NetClient,origin:Vec3,local:Option<u32>,yaw:f32,mut room:(usize,usize)) -> Batch {
         let mut previous=std::mem::take(&mut self.residents);
         let mut out = Batch{scenery:std::mem::take(&mut self.scenery),cpu_skin:self.settings.cpu_skin!=0,..Default::default()};
+        self.images.reserve_override(net,&mut out.used);
         let near=self.settings.near as f32;
         self.stream.begin_view();
         let body = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2-yaw);

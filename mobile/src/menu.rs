@@ -18,6 +18,9 @@ pub struct Menu {
     pub location:String,
     pub ui:crate::interaction::Ui,
     pub rlv:crate::rlv::Rlva,
+    pub detached:bool,
+    pub eye:Option<glam::Vec3>,
+    pub blocked:&'static str,
     redirected:Option<(std::time::Instant,String)>,
     echo:Option<(std::time::Instant,Uuid,String,String)>,
     chat:VecDeque<(bool,Uuid,String,String)>,
@@ -51,16 +54,27 @@ impl Menu {
             }
             5 if !self.rlv.has("showloc")=>self.location.clone(),
             14=>self.rlv.report(),
+            22=>if self.rlv.locked(){"locked"}else if self.detached{"free"}else{"follow"}.into(),
+            23=>self.blocked.into(),
             21 if !self.rlv.has("showinv")=>self.bag.panel.clone(),
             16..=20=>self.action_panel(page),
             _=>String::new(),
         }
     }
     pub fn command(&mut self,kind:i32,value:&str)->bool {
+        self.blocked="";
+        if kind==60{
+            self.detached=value=="free" && !self.rlv.locked();
+            self.eye=None;
+            return value!="free" || self.detached
+        }
         if self.commands.len()>=8 {return false;}
         match kind {
             50..=59=>{
                 if kind==57 && self.teleport==1{return false}
+                if kind==57 && !self.rlv.permit(&NetCommand::TeleportLandmark(Uuid::nil())){
+                    self.blocked="tp";return false
+                }
                 let ok=self.bag.command(kind,value,&self.rlv,&mut self.commands);
                 if ok && kind==57{self.teleport=1;}
                 return ok
@@ -70,9 +84,9 @@ impl Menu {
                 if self.rlv.enabled{
                     let key=value.split('\t').next().unwrap_or_default();
                     let Some(id)=key.get(1..).and_then(|s|Uuid::parse_str(s).ok()) else{return false};
-                    if kind==13 && !self.rlv.allows_im("sendim",id){return false}
-                    if !self.inbox.started(key) && !self.rlv.allows_im("startim",id){return false}
-                    if kind==12 && key.starts_with('g') && !self.inbox.active(key) && !self.rlv.allows_im("recvim",id){return false}
+                    if kind==13 && !self.rlv.allows_im("sendim",id){self.blocked="send";return false}
+                    if !self.inbox.started(key) && !self.rlv.allows_im("startim",id){self.blocked="start";return false}
+                    if kind==12 && key.starts_with('g') && !self.inbox.active(key) && !self.rlv.allows_im("recvim",id){self.blocked="recv";return false}
                 }
                 if kind==12 && let Some(id)=value.strip_prefix('d').and_then(|s|Uuid::parse_str(s).ok())
                     && self.actions.friends.contains_key(&id){
@@ -106,7 +120,7 @@ impl Menu {
             3 if !self.pending=>{self.requested=true;self.failed=false;}
             4 if self.teleport!=1=>{
                 let Some((_,asset))=Uuid::parse_str(value).ok().and_then(|id|self.places.get(&id)) else {return false};
-                if !self.rlv.permit(&NetCommand::TeleportLandmark(*asset)){return false}
+                if !self.rlv.permit(&NetCommand::TeleportLandmark(*asset)){self.blocked="tp";return false}
                 self.commands.push_back(NetCommand::TeleportLandmark(*asset));
                 self.teleport=1;
             }

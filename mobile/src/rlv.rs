@@ -15,7 +15,7 @@ const RESTRICTIONS:&[&str]=&[
     "recvshare","showinv","addattach","addoutfit","remoutfit","fly","jump","tplure","tprequest","setgroup","detach","remattach","sit","unsit","sittp","tplm","tploc","tplocal","alwaysrun","buy","shownearby","showloc","shownametags",
     "touchall","touchworld","touchattach","touchattachself","touchattachother","touchthis","touchme",
     "fartouch","touchfar","setcam_avdistmin","setcam_avdistmax","camdistmin","camdistmax",
-    "setoverlay","setoverlay_touch",
+    "setoverlay","setoverlay_touch","setsphere","camtextures","setcam_textures","camunlock","setcam_unlock",
 ];
 const QUERIES:&[&str]=&["version","versionnew","versionnum","getcommand","getstatus","getstatusall",
     "getsitid","getattach","getattachnames","getremattachnames","getcam_avdist"];
@@ -243,6 +243,7 @@ pub(super) fn notification_option(option: &str) -> Option<(i32, &str)> {
 
 fn valid_option(c:&Command)->bool{
     match canonical(&c.behaviour) {
+        "setcam_textures"=>c.option.is_empty() || Uuid::parse_str(&c.option).is_ok(),
         "notify"=>notification_option(&c.option).is_some(),
         "setcam_avdistmin"|"setcam_avdistmax"=>c.option.parse::<f32>().is_ok_and(|x|x.is_finite() && x>=0.),
         "fartouch"|"sittp"|"tplocal"=>c.option.is_empty() || c.option.parse::<f32>().is_ok_and(|x|x.is_finite() && x>=0.),
@@ -259,8 +260,158 @@ fn valid_option(c:&Command)->bool{
     }
 }
 
+// Mirror desktop world/rlva/effects.rs. Each issuing object owns its tween state.
+const SPHERE:&[&str]=&[
+    "setsphere_mode",
+    "setsphere_origin",
+    "setsphere_color",
+    "setsphere_distmin",
+    "setsphere_distmax",
+    "setsphere_distextend",
+    "setsphere_param",
+    "setsphere_tween",
+    "setsphere_valuemin",
+    "setsphere_valuemax",
+];
+
+#[derive(Clone)]
+struct Tween<const N: usize> {
+    from: [f32; N],
+    to: [f32; N],
+    start: Instant,
+    duration: f32,
+}
+
+impl<const N: usize> Tween<N> {
+    fn new(value: [f32; N]) -> Self {
+        Self {
+            from: value,
+            to: value,
+            start: Instant::now(),
+            duration: 0.0,
+        }
+    }
+    fn get(&self, now: Instant) -> [f32; N] {
+        let t = if self.duration > 0.0 {
+            (now.saturating_duration_since(self.start).as_secs_f32() / self.duration).min(1.0)
+        } else {
+            1.0
+        };
+        std::array::from_fn(|i| self.from[i] + (self.to[i] - self.from[i]) * t)
+    }
+    fn set(&mut self, value: [f32; N], duration: f32, now: Instant) {
+        self.from = self.get(now);
+        self.to = value;
+        self.start = now;
+        self.duration = duration.max(0.0);
+    }
+}
+#[derive(Clone)]
+pub struct Sphere {
+    pub mode: u32,
+    pub origin: u32,
+    pub extend: u32,
+    params: Tween<4>,
+    distance: [Tween<1>; 2],
+    value: [Tween<1>; 2],
+    duration: f32,
+}
+
+impl Default for Sphere {
+    fn default() -> Self {
+        Self {
+            mode: 0,
+            origin: 0,
+            extend: 1,
+            params: Tween::new([0.0; 4]),
+            distance: [Tween::new([0.0]), Tween::new([0.0])],
+            value: [Tween::new([1.0]), Tween::new([1.0])],
+            duration: 0.0,
+        }
+    }
+}
+
+impl Sphere {
+    pub fn sample(&self, now: Instant) -> ([f32; 4], [f32; 4]) {
+        let min = self.distance[0].get(now)[0];
+        let max = self.distance[1].get(now)[0].max(min);
+        (
+            self.params.get(now),
+            [self.value[0].get(now)[0], min, self.value[1].get(now)[0], max],
+        )
+    }
+}
+
+
+fn scalar(text: &str) -> Option<f32> {
+    text.parse::<f32>().ok().filter(|v| v.is_finite())
+}
+
+fn vector<const N: usize>(text: &str) -> Option<[f32; N]> {
+    let values = text.split('/').map(scalar).collect::<Option<Vec<_>>>()?;
+    values.try_into().ok()
+}
+
+fn format_values(values: &[f32]) -> String {
+    values.iter().map(|v| format!("{v:.6}")).collect::<Vec<_>>().join("/")
+}
+
+
+impl Sphere {
+    fn modifier(&mut self,c:&Command,query:bool)->Option<String>{
+        let now=Instant::now();
+        let effect=self;
+        let modifier = c.behaviour.strip_prefix("setsphere_")?;
+        match modifier {
+            "mode" | "origin" | "distextend" => {
+                let (value, max) = match modifier {
+                    "mode" => (&mut effect.mode, 4),
+                    "origin" => (&mut effect.origin, 1),
+                    _ => (&mut effect.extend, 3),
+                };
+                if query {
+                    return Some(value.to_string());
+                }
+                *value=c.option.parse::<u32>().ok().filter(|v|*v<=max)?;
+            }
+            "color" | "param" => {
+                if query {
+                    return Some(format_values(&effect.params.to[..if modifier == "color" { 3 } else { 4 }]));
+                }
+                let value = if modifier == "color" {
+                    vector::<3>(&c.option).map(|[r, g, b]| [r, g, b, 0.0])
+                } else {
+                    vector(&c.option)
+                };
+                effect.params.set(value?,effect.duration,now);
+            }
+            "distmin" | "distmax" | "valuemin" | "valuemax" => {
+                let i = usize::from(modifier.ends_with("max"));
+                let value = if modifier.starts_with("dist") {
+                    &mut effect.distance[i]
+                } else {
+                    &mut effect.value[i]
+                };
+                if query {
+                    return Some(format_values(&value.to));
+                }
+                value.set([scalar(&c.option)?],effect.duration,now);
+            }
+            "tween" => {
+                if query {
+                    return Some(format_values(&[effect.duration]));
+                }
+                effect.duration=scalar(&c.option)?.max(0.);
+            }
+            _ => return None
+        }
+        Some(String::new())
+    }
+}
+
 #[derive(Default)]
 pub struct Rlva {
+    spheres:Vec<(Uuid,Sphere)>,
     pub enabled:bool,
     movement:bool,
     rules:BTreeMap<Uuid,BTreeSet<Rule>>,
@@ -289,20 +440,43 @@ impl Rlva {
     }
     pub fn forget(&mut self,id:Uuid){
         self.rules.remove(&id);
+        self.spheres.retain(|(s,_)|*s!=id);
         if self.pending_tp.is_some_and(|(_,source,..)|source==id){self.pending_tp=None;}
         self.lookups.remove(&id);
         self.overlays.retain(|o|o.source!=id);
         if self.overlays.is_empty(){self.image=None;}
     }
+    pub fn texture(&self)->Option<Uuid>{
+        self.rules_for("setcam_textures",Uuid::nil()).next().map(|(_,v)|v.parse().unwrap_or(aurora_prim::te::DEFAULT_TEXTURE))
+    }
+    pub fn locked(&self)->bool{
+        self.has("setcam_unlock") || self.has("setcam_avdistmin") || self.has("setcam_avdistmax")
+    }
+    pub fn frames(&self,inverse:glam::Mat4)->Vec<crate::sphere::SphereEffect>{
+        let now=Instant::now();
+        self.spheres.iter().map(|(_,s)|{
+            let (params,range)=s.sample(now);
+            // Inverse reverse-Z projection maps the homogeneous depth axis to the eye.
+            let origin=if s.origin==1 {inverse.z_axis.truncate()/inverse.z_axis.w}else{Vec3::ZERO};
+            crate::sphere::SphereEffect{mode:s.mode,extend:s.extend,params,range,origin}
+        }).collect()
+    }
     pub fn report(&self)->String{
         let mut lines=vec![format!("↓ {}   ↑ {}   ·   {}",self.received,self.replies,self.rules.len())];
-        for (source,rules) in &self.rules {
-            lines.push(format!("{}  {}",source.simple().to_string().chars().take(8).collect::<String>(),
-                rules.iter().map(rule_text).collect::<Vec<_>>().join(", ")));
-            if lines.len()>64 {break}
+        for exceptions in [false,true] {
+            lines.push(if exceptions{"[E]"}else{"[R]"}.into());
+            for (source,rules) in &self.rules {
+                let entries=rules.iter().filter(|r|{
+                    let exception=!r.general() && matches!(r.behaviour.as_str(),
+                        "sendim"|"recvim"|"startim"|"recvchat"|"recvemote"|"tplure"|"tprequest"|
+                        "shownametags"|"touchworld"|"touchattach"|"touchattachother"|"sendchannel");
+                    exception==exceptions
+                }).map(rule_text).collect::<Vec<_>>();
+                if !entries.is_empty(){lines.push(format!("{}  {}",&source.to_string()[..8],entries.join(", ")));}
+            }
         }
         if !self.rejected.is_empty(){lines.push(format!("× {}",self.rejected.iter().cloned().collect::<Vec<_>>().join(", ")));}
-        lines.join("\n").chars().take(8192).collect()
+        lines.join("\n").chars().take(65536).collect()
     }
     /// RlvHandler::onGC runs every 30 seconds. Unknown issuers get twenty
     /// lookup attempts; an object resolved once expires on its next absence.
@@ -673,7 +847,7 @@ fn commands(option:&str,movement:bool)->String {
     let kind=parts.next().unwrap_or_default();
     let separator=parts.next().unwrap_or(";");
     let mut result=BTreeSet::new();
-    for (category,list) in [("add",RESTRICTIONS),("reply",QUERIES),("force",OVERLAY),
+    for (category,list) in [("add",RESTRICTIONS),("reply",QUERIES),("force",OVERLAY),("force",SPHERE),("reply",SPHERE),
         ("force",if movement{MOVEMENT}else{&[][..]})] {
         if !matches!(kind,""|"any") && kind!=category {continue}
         for &name in list {
@@ -782,6 +956,11 @@ impl Rlva {
             let rule=Rule::from(c);
             if c.param==Param::Add {
                 if self.rules.len()>=128 && !self.rules.contains_key(&source){return false}
+                if self.rules.get(&source).is_some_and(|r|r.len()>=128){return false}
+                if c.behaviour=="setsphere" && !self.spheres.iter().any(|(id,_)|*id==source){
+                    if self.spheres.len()>=6{return false}
+                    self.spheres.push((source,Sphere::default()));
+                }
                 if c.behaviour=="setoverlay" && !self.overlays.iter().any(|o|o.source==source) {
                     if self.overlays.len()>=16{return false}
                     self.overlays.push(Overlay{source,texture:Uuid::nil(),colour:[1.;4]});
@@ -793,10 +972,16 @@ impl Rlva {
         }
         if self.rules.get(&source).is_none_or(BTreeSet::is_empty){self.forget(source);}
         else if !self.rules[&source].iter().any(|r|r.behaviour=="setoverlay"){self.overlays.retain(|o|o.source!=source);}
+        if !self.rules.get(&source).is_some_and(|rs|rs.iter().any(|r|r.behaviour=="setsphere")){
+            self.spheres.retain(|(id,_)|*id!=source);
+        }
         true
     }
 
     fn query(&self,source:Uuid,c:&Command,world:&World,local:Option<u32>)->Option<String>{
+        if SPHERE.contains(&c.behaviour.as_str()){
+            return self.spheres.iter().find(|(id,_)|*id==source)?.1.clone().modifier(c,true)
+        }
         let option=c.option.as_str();
         let worn=|p:u8|local.is_some_and(|a|world.nodes.values().any(|n|n.parent==a && n.point==p && !n.avatar));
         Some(match c.behaviour.as_str(){
@@ -821,6 +1006,9 @@ impl Rlva {
 
     fn force(&mut self,source:Uuid,c:&Command,world:&World,local:Option<u32>,handle:u64,out:&mut Vec<NetCommand>)->bool{
         let name=c.behaviour.as_str();
+        if SPHERE.contains(&name){
+            return self.spheres.iter_mut().find(|(id,_)|*id==source).is_some_and(|(_,s)|s.modifier(c,false).is_some())
+        }
         if OVERLAY.contains(&name){
             let Some(o)=self.overlays.iter_mut().find(|o|o.source==source) else{return false};
             let scalar=|s:&str|s.parse::<f32>().ok().filter(|v|v.is_finite()).map(|v|v.clamp(0.,1.));
@@ -1226,6 +1414,21 @@ mod tests{
         assert!(r.can_tp(Uuid::nil(),next,Vec3::new(1.,100.,25.),here,origin));
         assert!(!r.can_tp(Uuid::nil(),next,Vec3::new(1.,100.,50.),here,origin));
         assert!(!r.can_tp(Uuid::nil(),here,origin+Vec3::Z*10.,here,origin));
+    }
+    #[test]
+    fn vision_commands_and_independent_release(){
+        let mut r=enabled();
+        send(&mut r,1,"@setsphere=n,setsphere_mode:4=force,setsphere_param:25/25/0/0=force,setsphere_distmin:3=force,camtextures:11111111-1111-1111-1111-111111111111=n");
+        send(&mut r,2,"@setsphere=n,setsphere_distmin:1=force,setsphere_distmax:2=force,setsphere_valuemin:0=force,setsphere_tween:5=force,camunlock=n");
+        let f=r.frames(glam::Mat4::IDENTITY);
+        assert_eq!(f[0].params,[25.,25.,0.,0.]);
+        assert_eq!(f[0].mode,4);
+        assert_eq!(f[1].range,[0.,1.,1.,2.]);
+        assert!(r.texture().is_some() && r.locked());
+        send(&mut r,1,"@setsphere=y,camtextures:11111111-1111-1111-1111-111111111111=y");
+        assert!(r.texture().is_none() && r.spheres.len()==1);
+        send(&mut r,2,"@clear");
+        assert!(!r.locked() && r.spheres.is_empty());
     }
     #[test]
     fn overlay_camera_and_garbage_collection(){

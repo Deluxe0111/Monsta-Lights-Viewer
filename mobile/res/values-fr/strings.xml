@@ -267,4 +267,11 @@
     <string name="rlv_start_block">RLVa bloque cette nouvelle conversation.</string>
     <string name="rlv_send_block">RLVa bloque l’envoi de messages ici.</string>
     <string name="rlv_recv_block">RLVa bloque les messages entrants ici.</string>
+    <string name="rlv_rules">Restrictions actives</string>
+    <string name="rlv_exceptions">Exceptions</string>
+    <string name="rlv_tp_block">Téléportation bloquée par RLVa.</string>
+    <string name="cam_free">Détacher la caméra</string>
+    <string name="cam_return">Revenir à l’avatar</string>
+    <string name="cam_locked">Caméra verrouillée par RLVa.</string>
+    <string name="cam_help">Orientez la vue et avancez pour déplacer la caméra. Votre avatar reste sur place.</string>
 </resources>

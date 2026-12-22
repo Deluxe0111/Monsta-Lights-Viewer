@@ -13,8 +13,8 @@ import java.util.Locale;
 final class MenuPanel extends LinearLayout {
     private static final int INK=0xfff5f5ff, MUTED=0xffb1b8d3, TILE=0xff20253d, ACCENT=0xff81e4ce;
     private static final int[] TITLES={R.string.grid_title,R.string.people,R.string.near_chat,
-        R.string.landmarks,R.string.camera,R.string.region,R.string.settings,R.string.ims,R.string.ims,R.string.act_requests,R.string.act_move,R.string.bag_title};
-    private static final int[] TINT={0,0xff86e2d1,0xff9abfff,0xffffb991,0xffc5afff,0xff9edaf4,0xffef9fc9,0xff89f0d6,0,0xffffbc89,0xff95bbff,0xffffd176};
+        R.string.landmarks,R.string.camera,R.string.region,R.string.settings,R.string.ims,R.string.ims,R.string.act_requests,R.string.act_move,R.string.bag_title,R.string.rlv_title};
+    private static final int[] TINT={0,0xff86e2d1,0xff9abfff,0xffffb991,0xffc5afff,0xff9edaf4,0xffef9fc9,0xff89f0d6,0,0xffffbc89,0xff95bbff,0xffffd176,0xffeba5cd};
     private final ViewerActivity host;
     private final boolean second;
     private final Context c;
@@ -132,7 +132,7 @@ final class MenuPanel extends LinearLayout {
     private void grid() {
         content.removeAllViews();
         columns=getWidth()>=dp(405)?3:2;
-        int[] pages={1,2,11,3,4,5,6,7,9,10};
+        int[] pages={1,2,11,3,4,5,6,7,9,10,12};
         for(int k=0;k<pages.length;k+=columns) {
             LinearLayout r=row();
             for(int j=0;j<columns && k+j<pages.length;j++)tile(pages[k+j],r);
@@ -158,9 +158,18 @@ final class MenuPanel extends LinearLayout {
             else host.dock.drafts.put(destination,compose.getText().toString());
         }
     }
+    private int rejection(int fallback){
+        switch(ViewerActivity.panel(23)){
+            case "tp":return R.string.rlv_tp_block;
+            case "start":return R.string.rlv_start_block;
+            case "recv":return R.string.rlv_recv_block;
+            case "send":return R.string.rlv_send_block;
+            default:return fallback;
+        }
+    }
     void thread(String key){
         if(ChatDock.LOCAL.equals(key)){open(2);return;}
-        if(!ViewerActivity.command(12,key)){Toast.makeText(c,R.string.rejected,Toast.LENGTH_SHORT).show();return;}
+        if(!ViewerActivity.command(12,key)){Toast.makeText(c,rejection(R.string.rejected),Toast.LENGTH_SHORT).show();return;}
         host.dock.select(key);
         if(host.dock.tabs.containsKey(key))open(8);
     }
@@ -226,14 +235,14 @@ final class MenuPanel extends LinearLayout {
         if(text.isEmpty())return;
         boolean ok=page==8?ViewerActivity.command(13,destination+"\t"+text):ViewerActivity.command(2,text);
         if(ok){compose.setText("");host.dock.drafts.remove(destination);host.dock.refresh();tick();}
-        else compose.setError(str(R.string.rejected));
+        else compose.setError(str(page==8?rejection(R.string.rejected):R.string.rejected));
     }
     private TextView rlvStats;
     private void refreshRlv(){
         if(rlvStats==null)return;
         String data=ViewerActivity.panel(14);
         if(!data.equals(rlvStats.getTag())){
-            rlvStats.setText(str(R.string.rlv_stats)+"\n"+data);
+            rlvStats.setText(str(R.string.rlv_stats)+"\n"+data.replace("[R]","\n"+str(R.string.rlv_rules)).replace("[E]","\n"+str(R.string.rlv_exceptions)));
             rlvStats.setTag(data);
         }
     }
@@ -243,7 +252,7 @@ final class MenuPanel extends LinearLayout {
         if(report!=null)diskStats.setText(str(R.string.disk_stats)+"\n"+report);
     }
     void tick() {
-        if(page==6 && section==8 && !confirming)refreshRlv();
+        if(page==12 || (page==6 && section==8 && !confirming))refreshRlv();
         if(page==6 && section==7 && diskStats!=null && !confirming)refreshDisk();
         live();
         if(online!=host.online()){open(0);return;}
@@ -253,7 +262,7 @@ final class MenuPanel extends LinearLayout {
         }
         if(page==0 || (!online && page!=6))return;
         String data=page==11?ViewerActivity.panel(21):page==9?ViewerActivity.panel(17):page==10?ViewerActivity.panel(19):
-            page==1?ViewerActivity.panel(new int[]{1,16,20}[directory]):page==6?"settings":page==4?String.valueOf(host.first):
+            page==1?ViewerActivity.panel(new int[]{1,16,20}[directory]):page==6?"settings":page==4?String.valueOf(host.first)+ViewerActivity.panel(22):page==12?"rlv":
             page==5?host.statusText()+"\n"+ViewerActivity.panel(5):ViewerActivity.panel(page);
         ChatDock.Tab tab=host.dock.tabs.get(destination);
         if(page==7)data=ViewerActivity.panel(8)+"\n--\n"+ViewerActivity.panel(9);
@@ -300,13 +309,30 @@ final class MenuPanel extends LinearLayout {
                 if(bottom && host.options.on(Options.Key.AUTOSCROLL))scroll.post(()->{if(page==2 || page==8)scroll.scrollTo(0,content.getHeight());});
                 break;
             case 3: landmarks(data);break;
+            case 12:
+                line(button(R.string.rlv_release,v->{host.options.releaseRlv();open(12);}));
+                setting(Options.Key.RLV);setting(Options.Key.RLV_MOVE);
+                rlvStats=label("",15,ACCENT);refreshRlv();line(rlvStats);
+                notice(R.string.rlv_warning);
+                break;
             case 4:
+                String mode=ViewerActivity.panel(22);
+                boolean free="free".equals(mode);
+                if("locked".equals(mode))notice(R.string.cam_locked);
+                else line(button(free?R.string.cam_return:R.string.cam_free,v->{
+                    if(ViewerActivity.command(60,free?"follow":"free")){
+                        if(free)host.setCamera(false);
+                        tick();
+                    }else Toast.makeText(c,R.string.cam_locked,Toast.LENGTH_SHORT).show();
+                }));
+                if(free)notice(R.string.cam_help);
                 for(int i=0;i<2;i++){
                     boolean target=i==0;
                     TextView b=button(target?R.string.first_person:R.string.third_person,v->{host.setCamera(target);tick();});
-                    if(host.first==target)b.setBackground(box(0xff245057));
+                    if(!free && host.first==target)b.setBackground(box(0xff245057));
                     line(b);
                 }
+                for(Options.Key k:Options.Key.values())if(k.section==3)setting(k);
                 break;
             case 5:
                 line(label(host.statusText(),16,INK));notice(R.string.position);
@@ -445,7 +471,7 @@ final class MenuPanel extends LinearLayout {
             if(section==2 || section==6)notice(R.string.distance_note);
             if(section==8){
                 line(button(R.string.rlv_release,v->{
-                    host.options.reset(8);
+                    host.options.releaseRlv();
                     settingsPage(8);
                 }));
                 notice(R.string.rlv_warning);
@@ -479,7 +505,7 @@ final class MenuPanel extends LinearLayout {
     private void submit(int kind,String value){
         boolean ok=ViewerActivity.command(kind,value);
         if(!ok || (kind>=30 && kind<=34) || kind==41 || kind==42)
-            Toast.makeText(c,ok?R.string.act_sent:R.string.act_blocked,Toast.LENGTH_SHORT).show();
+            Toast.makeText(c,ok?R.string.act_sent:rejection(R.string.act_blocked),Toast.LENGTH_SHORT).show();
         selected=null;rendered=null;tick();
     }
     private TextView actionButton(int caption,int kind,String value,boolean confirm){
@@ -639,7 +665,7 @@ final class MenuPanel extends LinearLayout {
             }
             LinearLayout r=row();
             if("1".equals(f[2]))r.addView(actionButton(R.string.act_accept,33,f[1],true),new LayoutParams(0,-2,1));
-            else notice(R.string.act_blocked);
+            else notice((code==1 || code==2) && "2".equals(f[2])?R.string.rlv_tp_block:R.string.act_blocked);
             r.addView(actionButton(R.string.act_decline,34,f[1],false),new LayoutParams(0,-2,1));
             line(r);
         }
@@ -683,7 +709,7 @@ final class MenuPanel extends LinearLayout {
             line(button(R.string.teleport,v->{
                 boolean ok=ViewerActivity.command(4,selected);
                 selected=null;rendered=null;tick();
-                if(!ok)notice(R.string.rejected);
+                if(!ok)Toast.makeText(c,rejection(R.string.rejected),Toast.LENGTH_SHORT).show();
             }));
             line(button(android.R.string.cancel,v->back()));return;
         }
@@ -711,6 +737,9 @@ final class MenuPanel extends LinearLayout {
             c.scale(getWidth()/36f,getHeight()/36f);
             Path p=new Path();
             switch(kind){
+                case 12:
+                    c.drawRoundRect(6,15,30,32,4,4,pen);c.drawArc(11,4,25,26,180,180,false,pen);
+                    c.drawLine(18,21,18,26,pen);break;
                 case 11:
                     p.moveTo(3,9);p.lineTo(14,9);p.lineTo(17,13);p.lineTo(33,13);
                     p.lineTo(33,29);p.lineTo(3,29);p.close();c.drawPath(p,pen);break;

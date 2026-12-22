@@ -138,6 +138,7 @@ pub struct Gpu {
     queue: w::Queue,
     config: w::SurfaceConfiguration,
     depth: Option<w::TextureView>,
+    spheres:Option<crate::sphere::Spheres>,
     pipeline: w::RenderPipeline,
     camera: w::Buffer,
     bones:w::Buffer,
@@ -232,7 +233,7 @@ impl Gpu {
         });
         let instances=instance_buffer(&device,1);
         Ok(Self { scenery:Scenery::default(),travel:Default::default(),posed:Vec::new(),worn:Vec::new(),instances,cpu_scene:None,scratch:Vec::new(),last_pose:None,was_moving:false,
-            surface, device, queue, config, depth: None, pipeline, camera, bones, motion:Default::default(),
+            surface, device, queue, config, depth: None, spheres:None, pipeline, camera, bones, motion:Default::default(),
             group, textures, uploaded:vec![std::sync::Weak::new();LAYERS], vertices, indices: None, indexed: None, count: mesh.len() as u32,
         })
     }
@@ -322,7 +323,7 @@ impl Gpu {
             size: w::Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: 1, sample_count: 1, dimension: w::TextureDimension::D2,
             format: w::TextureFormat::Depth16Unorm,
-            usage: w::TextureUsages::RENDER_ATTACHMENT, view_formats: &[],
+            usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::TEXTURE_BINDING, view_formats: &[],
         }).create_view(&Default::default()));
     }
 
@@ -338,6 +339,9 @@ impl Gpu {
 
     pub fn draw(&mut self, mut matrix: glam::Mat4, first:bool, origin:Option<Vec3>,yaw:f32) -> Result<(), w::SurfaceError> {
         let Some(depth) = &self.depth else { return Ok(()) };
+        let inverse=matrix.inverse();
+        let effects=crate::session::state().menu.rlv.frames(inverse);
+        let size=(self.config.width,self.config.height);
         let frame = self.surface.get_current_texture()?;
         let view = frame.texture.create_view(&Default::default());
         if self.indexed.is_some() {
@@ -382,13 +386,20 @@ impl Gpu {
                 self.queue.write_buffer(&self.instances,std::mem::size_of::<crate::world::Instance>() as u64,bytemuck::cast_slice(&self.worn));
             }
         }
+        let target=if effects.is_empty(){
+            self.spheres=None;
+            &view
+        }else{
+            self.spheres.get_or_insert_with(||crate::sphere::Spheres::new(&self.device,self.config.format))
+                .prepare(&self.device,size,self.config.format)
+        };
         self.queue.write_buffer(&self.camera, 0, bytemuck::cast_slice(&matrix.to_cols_array()));
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(w::RenderPassColorAttachment {
-                    view: &view, resolve_target: None,
+                    view: target, resolve_target: None,
                     ops: w::Operations {
                         load: w::LoadOp::Clear(w::Color { r: 0.018, g: 0.028, b: 0.073, a: 1. }),
                         store: w::StoreOp::Store,
@@ -396,7 +407,7 @@ impl Gpu {
                 })],
                 depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {
                     view: depth, stencil_ops: None,
-                    depth_ops: Some(w::Operations { load: w::LoadOp::Clear(0.), store: w::StoreOp::Discard }),
+                    depth_ops: Some(w::Operations { load: w::LoadOp::Clear(0.), store: if effects.is_empty(){w::StoreOp::Discard}else{w::StoreOp::Store} }),
                 }),
                 timestamp_writes: None, occlusion_query_set: None,
             });
@@ -420,6 +431,9 @@ impl Gpu {
                     }
                 }
             } else { pass.draw(0..self.count, 0..1); }
+        }
+        if let Some(pass)=&mut self.spheres {
+            pass.encode(&self.device,&self.queue,&mut encoder,depth,inverse,size,&effects,&view);
         }
         self.queue.submit([encoder.finish()]);
         frame.present();
@@ -568,8 +582,9 @@ fn textured_triangle_readback() {
         format,usage,view_formats:&[],
     });
     let target=image(format,w::TextureUsages::RENDER_ATTACHMENT|w::TextureUsages::COPY_SRC);
-    let colour=target.create_view(&Default::default());
-    let depth=image(w::TextureFormat::Depth16Unorm,w::TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default());
+    let mut spheres=crate::sphere::Spheres::new(&device,format);
+    let colour=spheres.prepare(&device,(4,4),format);
+    let depth=image(w::TextureFormat::Depth16Unorm,w::TextureUsages::RENDER_ATTACHMENT|w::TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
     let output=device.create_buffer(&w::BufferDescriptor {
         label:None,size:1024,usage:w::BufferUsages::COPY_DST|w::BufferUsages::MAP_READ,mapped_at_creation:false,
     });
@@ -581,7 +596,7 @@ fn textured_triangle_readback() {
                 view:&colour,resolve_target:None,ops:w::Operations{load:w::LoadOp::Clear(w::Color::BLACK),store:w::StoreOp::Store},
             })],
             depth_stencil_attachment:Some(w::RenderPassDepthStencilAttachment{
-                view:&depth,stencil_ops:None,depth_ops:Some(w::Operations{load:w::LoadOp::Clear(0.),store:w::StoreOp::Discard}),
+                view:&depth,stencil_ops:None,depth_ops:Some(w::Operations{load:w::LoadOp::Clear(0.),store:w::StoreOp::Store}),
             }),
         });
         pass.set_pipeline(&pipeline);
@@ -593,6 +608,11 @@ fn textured_triangle_readback() {
         pass.set_scissor_rect(2,0,2,4);
         pass.draw(3..6,1..2);
     }
+    // Only the bottom-left sample is within this red vision sphere.
+    let effect=crate::sphere::SphereEffect{origin:Vec3::new(-0.75,-0.75,0.5),mode:0,extend:2,
+        params:[1.,0.,0.,0.],range:[1.,0.51,1.,0.51]};
+    assert_eq!(spheres.encode(&device,&queue,&mut encoder,&depth,Mat4::IDENTITY,(4,4),&[effect],
+        &target.create_view(&Default::default())),1);
     encoder.copy_texture_to_buffer(target.as_image_copy(),w::TexelCopyBufferInfo {
         buffer:&output,layout:w::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(256),rows_per_image:Some(4)},
     },size);
@@ -605,6 +625,7 @@ fn textured_triangle_readback() {
     // The translated triangle starts at clip x=0.5, between columns two and three.
     assert_eq!(&pixels[8..12],&[0,0,0,255]);
     assert_eq!(&pixels[..4],&[255;4]);
+    assert_eq!(&pixels[768..772],&[255,0,0,255]);
     for (actual,want) in pixels[12..16].iter().zip(expected) { assert!(actual.abs_diff(want)<=2,"pixel {:?}",&pixels[12..16]); }
 }
 

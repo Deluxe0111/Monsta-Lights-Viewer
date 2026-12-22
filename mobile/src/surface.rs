@@ -105,6 +105,7 @@ pub struct Used {
 }
 
 pub struct Images {
+    pub replacement:Option<Uuid>,
     pub settings:crate::settings::Settings,
     pub base:Option<String>,
     pub service:String,
@@ -124,7 +125,7 @@ pub struct Images {
 impl Default for Images {
     fn default()->Self {
         let (tx,rx)=mpsc::channel();
-        Self {settings:Default::default(),base:None,service:String::new(),bakes:HashMap::new(),fallback:HashSet::new(),serial:1<<63,clock:0,materials:HashMap::new(),slots:HashMap::new(),
+        Self {replacement:None,settings:Default::default(),base:None,service:String::new(),bakes:HashMap::new(),fallback:HashSet::new(),serial:1<<63,clock:0,materials:HashMap::new(),slots:HashMap::new(),
               reads:Default::default(),jobs:HashMap::new(),retry:HashMap::new(),tx,rx}
     }
 }
@@ -298,6 +299,16 @@ impl Images {
         None
     }
 
+    pub fn reserve_override(&mut self,net:&NetClient,used:&mut Used){
+        if let Some(id)=self.replacement {self.layer(net,id,used);}
+    }
+    pub fn replace_object(&mut self,net:&NetClient,used:&mut Used,paint:&mut Paint){
+        if let Some(id)=self.replacement {
+            paint.layer=self.layer(net,id,used);
+            paint.colour=Vec3::splat(if paint.layer==0 && id!=BLANK_TEXTURE {0.5}else{1.});
+            paint.cutoff=0.25;
+        }
+    }
     fn layer(&mut self,net:&NetClient,id:Uuid,used:&mut Used) -> u32 {
         if id.is_nil() || [BLANK_TEXTURE,DEFAULT_TEXTURE,IMG_DEFAULT_AVATAR,IMG_INVISIBLE].contains(&id) { return 0; }
         if used.wanted.len()>=(self.settings.maps as usize).min(LAYERS-1) && !used.wanted.contains(&id) { return 0; }

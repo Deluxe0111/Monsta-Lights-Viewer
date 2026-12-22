@@ -24,8 +24,8 @@ pub fn apply(camera: &mut Camera) {
             1 => camera.drag(id as u64, Vec2::new(x,y)),
             2 => camera.up(id as u64),
             3 => camera.sticks(Vec2::new(x,y), Vec2::new(z,w)),
-            6 => camera.recentre(),
-            5 if camera.live => camera.set_first(id != 0),
+            6 => {session::state().menu.detached=false;camera.recentre();},
+            5 if camera.live => {session::state().menu.detached=false;camera.set_first(id != 0);},
             _ => camera.cancel(),
         }
     }
@@ -128,7 +128,9 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_command(mut 
         drop(s);wake();
         return u8::from(ok)
     }
-    u8::from(m.command(kind,&String::from(v)))
+    let ok=m.command(kind,&String::from(v));
+    if kind==60 {s.input.0=Vec2::ZERO;drop(s);wake();}
+    u8::from(ok)
 }
 
 #[unsafe(no_mangle)]

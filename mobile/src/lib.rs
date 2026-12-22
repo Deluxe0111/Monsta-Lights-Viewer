@@ -1,5 +1,6 @@
 mod interaction;
 mod rlv;
+mod sphere;
 mod settings;
 mod disk;
 mod joint_overrides;

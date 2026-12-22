@@ -264,7 +264,14 @@
     <string name="bag_animation">Animation</string>
     <string name="bag_gesture">Gesture</string>
     <string name="seat_stats">Seat %1$s</string>
-    <string name="rlv_start_block">RLVa blocks starting this conversation.</string>
+    <string name="rlv_start_block">Starting IMs is blocked by RLVa.</string>
     <string name="rlv_send_block">RLVa blocks sending messages here.</string>
     <string name="rlv_recv_block">RLVa blocks incoming messages here.</string>
+    <string name="rlv_rules">Active restrictions</string>
+    <string name="rlv_exceptions">Exceptions</string>
+    <string name="rlv_tp_block">Teleport blocked by RLVa.</string>
+    <string name="cam_free">Detach camera</string>
+    <string name="cam_return">Return to avatar</string>
+    <string name="cam_locked">RLVa has locked the camera.</string>
+    <string name="cam_help">Look up or down and move forward to fly the camera. Your avatar stays put.</string>
 </resources>

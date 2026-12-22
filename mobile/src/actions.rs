@@ -141,7 +141,7 @@ impl Menu {
                             if r.has("showinv") || r.has("showloc") || !r.allows_im("recvim",from){""}else{p.detail.as_str()}),
                         Kind::Script(_,_,bits,_,exp)=>(4,bits,grantable(bits,exp,r),p.detail.as_str()),
                     };
-                    rows.push(format!("{code}\t{}\t{}\t{bits}\t{}\t{detail}",p.token,u8::from(ok),p.name));
+                    rows.push(format!("{code}\t{}\t{}\t{bits}\t{}\t{detail}",p.token,if !ok && (code==1 || code==2) && self.teleport!=1 {2}else{u8::from(ok)},p.name));
                 }
                 if !r.has("showloc"){
                     for (_,code,msg) in &a.history {rows.push(format!("{code}\t{msg}"))}
@@ -202,7 +202,10 @@ impl Menu {
                         NetCommand::ScriptAnswer{task_id,item_id,region,questions:if accept{bits}else{0}}
                     }
                     Kind::Social(d,from,transaction,offline)=>{
-                        if accept && !self.social_allowed(d,from){return false}
+                        if accept && !self.social_allowed(d,from){
+                            if matches!(d,22|26) && self.teleport!=1 {self.blocked="tp";}
+                            return false
+                        }
                         let folder=a.cards;
                         match (d,accept) {
                             (22,true)=>NetCommand::AcceptLure{lure_id:transaction,godlike:false},
@@ -242,7 +245,7 @@ impl Menu {
             }
             _=>return false
         };
-        if !r.permit(&cmd){return false}
+        if !r.permit(&cmd){if matches!(k,30|31|41){self.blocked="tp";}return false}
         if matches!(cmd,NetCommand::AcceptLure{..}|NetCommand::TeleportHome){self.teleport=1}
         if let Some(index)=remove{self.actions.pending.remove(index);}
         self.commands.push_back(cmd);

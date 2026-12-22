@@ -230,7 +230,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                         }
                     }
                 }
-                let (input,first,settings,changed) = {
+                let (input,first,settings,changed,eye) = {
                     let mut s=state();
                     let changed=s.origin!=Some(origin) || !steps.is_empty() || moved;
                     if moved || s.origin!=Some(origin){
@@ -240,9 +240,12 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     s.steps.extend(steps.drain());
                     moved=false;
                     s.origin=Some(origin);
-                    (s.input,s.menu.rlv.allow_first(s.first),s.menu.rlv.camera_settings(s.settings),changed)
+                    (s.input,s.menu.rlv.allow_first(s.first),s.menu.rlv.camera_settings(s.settings),changed,s.menu.eye.filter(|_|s.menu.detached && !s.menu.rlv.locked()))
                 };
                 if changed {crate::bridge::wake();}
+                let replacement=state().menu.rlv.texture();
+                dirty |= world.images.replacement!=replacement;
+                world.images.replacement=replacement;
                 dirty |= world.settings!=settings;
                 world.settings=settings;
                 world.motions.basic=settings.basic!=0;
@@ -259,7 +262,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     running=Some(settings.run);
                 }
                 c.far=settings.draw as f32;
-                c.camera_center=origin+crate::controls::eye_offset(c.camera_at,first,settings);
+                c.camera_center=origin+eye.unwrap_or_else(||crate::controls::eye_offset(c.camera_at,first,settings));
                 net.set_controls(c);
                 dirty |= world.stream.poll(&net,&mut world.images,&mut world.motions) || frame.elapsed() >= Duration::from_secs(2);
                 // A change in view does not change geometry on every frame.
@@ -403,6 +406,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 if s.stop { continue; }
                 s.menu.ui.reset_region();
                 s.menu.actions.crossing();
+                s.menu.detached=false;s.menu.eye=None;
                 s.menu.rlv.crossing();
                 s.menu.teleport=0;
                 s.phase = 3;
@@ -469,7 +473,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 }
             }
             NetEvent::TeleportFailed{..}=>state().menu.teleport=2,
-            NetEvent::TeleportLocal{..}=>state().menu.teleport=0,
+            NetEvent::TeleportLocal{..}=>{let mut s=state();s.menu.teleport=0;s.menu.detached=false;s.menu.eye=None;},
             NetEvent::InventoryContents(contents) => {
                 for f in contents {
                     if Some(f.owner_id)==agent && waiting.remove(&f.folder_id) {

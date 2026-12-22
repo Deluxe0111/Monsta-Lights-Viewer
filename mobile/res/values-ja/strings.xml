@@ -267,4 +267,11 @@
     <string name="rlv_start_block">RLVa により会話を開始できません。</string>
     <string name="rlv_send_block">RLVa により送信できません。</string>
     <string name="rlv_recv_block">RLVa により受信できません。</string>
+    <string name="rlv_rules">有効な制限</string>
+    <string name="rlv_exceptions">例外</string>
+    <string name="rlv_tp_block">RLVa によりテレポートが制限されています。</string>
+    <string name="cam_free">カメラを切り離す</string>
+    <string name="cam_return">アバターに戻る</string>
+    <string name="cam_locked">RLVa によりカメラが固定されています。</string>
+    <string name="cam_help">上下を向いて前進するとカメラだけが移動します。</string>
 </resources>
