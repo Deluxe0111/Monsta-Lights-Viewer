@@ -44,8 +44,34 @@ jobs:
           export XDG_RUNTIME_DIR="$RUNNER_TEMP"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           bash build.sh
+      - name: Verify update signing using a temporary identity
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          testpass=$(openssl rand -hex 20)
+          keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/test.p12" -alias test -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=CI test' -storepass "$testpass"
+          export MONSTA_SIGNING="$testpass:$(base64 -w0 "$RUNNER_TEMP/test.p12")"
+          for n in 1 2; do
+            bash sign-update.sh out/aligned.apk "$RUNNER_TEMP/test$n.apk"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/test$n.apk" | grep 'certificate SHA-256 digest:' > "$RUNNER_TEMP/digest$n"
+          done
+          cmp "$RUNNER_TEMP/digest1" "$RUNNER_TEMP/digest2"
+      - name: Sign installable updates on the Android branch
+        id: signing
+        if: github.ref == 'refs/heads/feat/android-port'
+        working-directory: mobile
+        env:
+          MONSTA_SIGNING: ${{ secrets.MONSTA_ANDROID_SIGNING }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$MONSTA_SIGNING" ]]; then
+            bash sign-update.sh out/aligned.apk out/Monsta-Lights.apk
+            echo "stable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Signing identity missing. Disposable test build only."
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: Monsta-Lights-arm64
+          name: ${{ steps.signing.outputs.stable == 'true' && 'Monsta-Lights-Update-arm64' || 'Monsta-Lights-Disposable-arm64' }}
           path: mobile/out/Monsta-Lights.apk
           if-no-files-found: error
