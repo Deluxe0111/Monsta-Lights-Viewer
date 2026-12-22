@@ -5,7 +5,15 @@
     <string name="login">Log in</string>
     <string name="logout">Log out</string>
     <string name="title">Second Life · Main grid</string>
-    <string name="warning">Connect at your last location. This preview shows simplified shapes. Your avatar may appear incomplete. No RLVa or HUDs yet. Leaving the app ends the session.</string>
+    <string name="saved_avatars">Saved avatars</string>
+    <string name="save_login">Save or update this login on this device</string>
+    <string name="forget_avatar">Forget login</string>
+    <string name="confirm_forget">Remove this saved login from this device?</string>
+    <string name="saved_password">Using saved password · type to replace</string>
+    <string name="save_failed">Could not save login. Try again or untick Save.</string>
+    <string name="load_failed">Enter the password again to replace the saved login.</string>
+    <string name="unavailable_login">Unavailable login · tap to remove</string>
+    <string name="warning">Leaving the app ends your session. Anyone using this unlocked device can use saved logins. MFA codes are never saved.</string>
     <string name="username">Account name (not display name)</string>
     <string name="password">Password</string>
     <string name="mfa">Authenticator code (if enabled)</string>

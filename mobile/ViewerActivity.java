@@ -23,6 +23,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     private final Handler main = new Handler(Looper.getMainLooper());
     private Dialog overlay;
     private AlertDialog form;
+    private Accounts accounts;
     private Button action, view;
     boolean first,stats=true;
     Options options;
@@ -242,6 +243,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
                 last = current;
                 int sep = current.indexOf(':');
                 phase = Integer.parseInt(current.substring(0,sep));
+                if(!accounts.finish(phase))Toast.makeText(ViewerActivity.this,R.string.save_failed,Toast.LENGTH_LONG).show();
                 String[] states = getResources().getStringArray(R.array.states);
                 String detail = "";
                 if (phase == 3) {
@@ -275,6 +277,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         displays=getSystemService(DisplayManager.class);
+        accounts=new Accounts(this);
         preference=getPreferences(MODE_PRIVATE).getInt("screen",-2);
         options=new Options(this,getSharedPreferences("viewer_settings",MODE_PRIVATE),getPreferences(MODE_PRIVATE));
         // A separate window keeps Android controls above NativeActivity's Vulkan surface.
@@ -386,6 +389,16 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         return f;
     }
 
+    private void confirmForget(Accounts.Row row,Button chooser,EditText name){
+        new AlertDialog.Builder(this).setMessage(R.string.confirm_forget)
+            .setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(R.string.forget_avatar,(d,i)->{
+                accounts.forget(row);
+                name.setText("");
+                if(accounts.list().isEmpty())chooser.setVisibility(View.GONE);
+            }).show();
+    }
+
     private void showForm() {
         if (form != null && form.isShowing()) return;
         LinearLayout body = new LinearLayout(this);
@@ -399,9 +412,54 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         restore.setText(R.string.restore);
         restore.setSaveEnabled(false);
         body.addView(restore);
+        Button chooser=new Button(this);
+        chooser.setText(R.string.saved_avatars);
+        chooser.setVisibility(accounts.list().isEmpty()?View.GONE:View.VISIBLE);
+        body.addView(chooser);
         EditText name = field(R.string.username,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,body);
         EditText pass = field(R.string.password,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD,body);
         EditText code = field(R.string.mfa,InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD,body);
+        CheckBox remember=new CheckBox(this);
+        remember.setText(R.string.save_login);
+        remember.setSaveEnabled(false);
+        body.addView(remember);
+        Button forget=new Button(this);
+        forget.setText(R.string.forget_avatar);
+        forget.setVisibility(View.GONE);
+        body.addView(forget);
+        Accounts.Row[] selected={null};
+        name.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){}
+            public void afterTextChanged(Editable s){
+                selected[0]=null;
+                forget.setVisibility(View.GONE);
+                pass.setHint(R.string.password);
+                pass.setError(null);
+                pass.getText().clear();
+                code.getText().clear();
+                remember.setChecked(false);
+            }
+        });
+        chooser.setOnClickListener(v->{
+            java.util.ArrayList<Accounts.Row> rows=accounts.list();
+            String[] labels=new String[rows.size()];
+            for(int i=0;i<rows.size();i++)labels[i]=rows.get(i).name==null?
+                getString(R.string.unavailable_login):rows.get(i).name;
+            AlertDialog picker=new AlertDialog.Builder(this).setTitle(R.string.saved_avatars)
+                .setItems(labels,(dialog,index)->{
+                    Accounts.Row row=rows.get(index);
+                    if(row.name==null){confirmForget(row,chooser,name);return;}
+                    name.setText(row.name);
+                    selected[0]=row;
+                    pass.setHint(R.string.saved_password);
+                    forget.setVisibility(View.VISIBLE);
+                    code.requestFocus();
+                }).setNegativeButton(android.R.string.cancel,null).create();
+            picker.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            picker.show();
+        });
+        forget.setOnClickListener(v->{if(selected[0]!=null)confirmForget(selected[0],chooser,name);});
         ScrollView scroll = new ScrollView(this);
         scroll.addView(body);
         form = new AlertDialog.Builder(this).setTitle(R.string.title).setView(scroll)
@@ -412,15 +470,27 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         form.show();
         form.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
             String user = name.getText().toString().trim();
-            if (user.isEmpty() || pass.length()==0) { (user.isEmpty()?name:pass).requestFocus(); return; }
+            if (user.isEmpty() || (pass.length()==0 && selected[0]==null)) { (user.isEmpty()?name:pass).requestFocus(); return; }
             SharedPreferences prefs = getPreferences(MODE_PRIVATE);
             String install = prefs.getString("installation",null);
             if (install == null) {
                 install = UUID.randomUUID().toString();
                 prefs.edit().putString("installation",install).apply();
             }
-            char[] secret = new char[pass.length()];
-            pass.getText().getChars(0,secret.length,secret,0);
+            accounts.discard();
+            char[] secret;
+            if(pass.length()==0){
+                try {secret=accounts.password(selected[0]);}
+                catch(Exception unavailable){pass.setError(getString(R.string.load_failed));pass.requestFocus();return;}
+            }else{
+                secret=new char[pass.length()];
+                pass.getText().getChars(0,secret.length,secret,0);
+                if(remember.isChecked() && !accounts.stage(user,secret)){
+                    Arrays.fill(secret,'\0');
+                    pass.setError(getString(R.string.save_failed));
+                    return;
+                }
+            }
             try { connect(user,secret,code.getText().toString(),install,Build.VERSION.RELEASE,restore.isChecked()); }
             finally { Arrays.fill(secret,'\0'); form.dismiss(); }
             last = "";
@@ -450,7 +520,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         getSystemService(InputManager.class).unregisterInputDeviceListener(this);
         super.onPause();
     }
-    @Override protected void onStop() { dock.clear(); logout(); super.onStop(); }
+    @Override protected void onStop() { accounts.discard(); dock.clear(); logout(); super.onStop(); }
     @Override protected void onDestroy() {
         if (form != null) form.dismiss();
         if (overlay != null) overlay.dismiss();

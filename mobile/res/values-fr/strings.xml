@@ -5,7 +5,15 @@
     <string name="login">Connexion</string>
     <string name="logout">Déconnexion</string>
     <string name="title">Second Life · Grille principale</string>
-    <string name="warning">Connexion au dernier emplacement. Formes simplifiées, avatar potentiellement incomplet. RLVa et HUD indisponibles. Quitter ferme la session.</string>
+    <string name="saved_avatars">Avatars enregistrés</string>
+    <string name="save_login">Enregistrer ou mettre à jour ces identifiants sur cet appareil</string>
+    <string name="forget_avatar">Supprimer les identifiants</string>
+    <string name="confirm_forget">Supprimer ces identifiants de cet appareil ?</string>
+    <string name="saved_password">Mot de passe enregistré · saisissez-en un pour le remplacer</string>
+    <string name="save_failed">Enregistrement impossible. Réessayez ou décochez la case.</string>
+    <string name="load_failed">Saisissez le mot de passe pour remplacer les identifiants.</string>
+    <string name="unavailable_login">Identifiants indisponibles · toucher pour supprimer</string>
+    <string name="warning">Quitter ferme la session. Toute personne utilisant cet appareil déverrouillé peut utiliser les identifiants enregistrés. Les codes MFA ne sont jamais enregistrés.</string>
     <string name="username">Nom du compte</string>
     <string name="password">Mot de passe</string>
     <string name="mfa">Code de validation (si activé)</string>

@@ -5,7 +5,15 @@
     <string name="login">ログイン</string>
     <string name="logout">ログアウト</string>
     <string name="title">Second Life · メイングリッド</string>
-    <string name="warning">前回の場所に接続します。簡易表示のためアバターが不完全な場合があります。RLVa、HUDは未対応です。アプリを離れるとログアウトします。</string>
+    <string name="saved_avatars">保存したアバター</string>
+    <string name="save_login">この端末にログイン情報を保存・更新</string>
+    <string name="forget_avatar">ログイン情報を削除</string>
+    <string name="confirm_forget">この端末からログイン情報を削除しますか？</string>
+    <string name="saved_password">保存済みのパスワードを使用 · 入力して変更</string>
+    <string name="save_failed">保存できません。再試行するか保存のチェックを外してください。</string>
+    <string name="load_failed">パスワードを再入力してください。</string>
+    <string name="unavailable_login">使用できないログイン情報 · タップして削除</string>
+    <string name="warning">アプリを離れるとログアウトします。端末のロック解除中は誰でも保存したログイン情報を使用できます。MFA コードは保存されません。</string>
     <string name="username">アカウント名</string>
     <string name="password">パスワード</string>
     <string name="mfa">認証コード（有効な場合）</string>

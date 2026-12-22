@@ -70,8 +70,13 @@ jobs:
           else
             echo "::warning::Signing identity missing. Disposable test build only."
           fi
+      - name: Include one-time setup for unsigned installations
+        if: steps.signing.outputs.stable != 'true'
+        run: cp mobile/Setup-Updates.ps1 mobile/out/
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.signing.outputs.stable == 'true' && 'Monsta-Lights-Update-arm64' || 'Monsta-Lights-Disposable-arm64' }}
-          path: mobile/out/Monsta-Lights.apk
+          path: |
+            mobile/out/Monsta-Lights.apk
+            mobile/out/Setup-Updates.ps1
           if-no-files-found: error
