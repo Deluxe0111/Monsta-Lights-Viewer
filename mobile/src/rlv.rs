@@ -1288,7 +1288,7 @@ mod tests{
         assert!(m.command(41,""));
     }
     #[test]
-    fn owner_only_and_opt_in(){
+    fn owner_only_and_disabled_before_configuration(){
         let mut r=Rlva::default();
         let mut c=chat(1,"@unsit=n");
         let w=World::default();
@@ -1331,6 +1331,8 @@ mod tests{
         send(&mut r,1,"@clear");
         assert!(!r.has("sendchat") && r.has("unsit"));
         r.configure(Settings::default());
+        assert!(r.has("unsit"));
+        r.configure(Settings{rlv:0,..Default::default()});
         assert!(!r.has("unsit") && r.rules.is_empty());
     }
     #[test]
