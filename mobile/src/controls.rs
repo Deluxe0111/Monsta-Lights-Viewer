@@ -2,6 +2,8 @@ use glam::{Mat4, Vec2, Vec3};
 
 pub struct Camera {
     pub settings:crate::settings::Settings,
+    was_free:bool,
+    wait_neutral:bool,
     pub live: bool,
     pub first: bool,
     position: Vec2,
@@ -18,7 +20,7 @@ pub struct Camera {
 impl Default for Camera {
     fn default() -> Self {
         Self {
-            settings:Default::default(),live: false, first: false, position: Vec2::new(-3.2, -8.6), yaw: 0.355, facing:0.355, pitch: 0.19,
+            was_free:false,wait_neutral:false,settings:Default::default(),live: false, first: false, position: Vec2::new(-3.2, -8.6), yaw: 0.355, facing:0.355, pitch: 0.19,
             stick: None, look: None, motion: Vec2::ZERO, pad: Vec2::ZERO, turn: Vec2::ZERO,
         }
     }
@@ -27,6 +29,8 @@ impl Default for Camera {
 impl Camera {
     pub fn set_live(&mut self, live: bool) {
         self.cancel();
+        self.was_free=false;
+        self.wait_neutral=false;
         self.live = live;
         self.facing=self.yaw;
         self.first = false;
@@ -133,7 +137,11 @@ impl Camera {
         let forward = Vec2::new(s, c);
         let velocity = Vec2::new(c, -s) * self.axes().x - forward * self.axes().y;
         if self.live {
-            let axes=if free{Vec2::ZERO}else{self.steering(seconds)};
+            // A camera lock arriving mid-flight must not turn the held stick into a walk.
+            if self.was_free && !free {self.wait_neutral=true;}
+            self.was_free=free;
+            if self.axes().length_squared()<0.0001 {self.wait_neutral=false;}
+            let axes=if free || self.wait_neutral{Vec2::ZERO}else{self.steering(seconds)};
             let mut s = crate::session::state();
             if let (Some(target),Some(origin))=(s.menu.ui.focus.take(),s.origin) {
                 let delta=target-origin-Vec3::Z*0.65;

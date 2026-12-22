@@ -291,6 +291,9 @@ impl<const N: usize> Tween<N> {
             duration: 0.0,
         }
     }
+    fn moving(&self,now:Instant)->bool{
+        self.from!=self.to && now.saturating_duration_since(self.start).as_secs_f32()<self.duration
+    }
     fn get(&self, now: Instant) -> [f32; N] {
         let t = if self.duration > 0.0 {
             (now.saturating_duration_since(self.start).as_secs_f32() / self.duration).min(1.0)
@@ -412,6 +415,7 @@ impl Sphere {
 #[derive(Default)]
 pub struct Rlva {
     spheres:Vec<(Uuid,Sphere)>,
+    issuers:HashMap<Uuid,String>,
     pub enabled:bool,
     movement:bool,
     rules:BTreeMap<Uuid,BTreeSet<Rule>>,
@@ -440,6 +444,7 @@ impl Rlva {
     }
     pub fn forget(&mut self,id:Uuid){
         self.rules.remove(&id);
+        self.issuers.remove(&id);
         self.spheres.retain(|(s,_)|*s!=id);
         if self.pending_tp.is_some_and(|(_,source,..)|source==id){self.pending_tp=None;}
         self.lookups.remove(&id);
@@ -451,6 +456,10 @@ impl Rlva {
     }
     pub fn locked(&self)->bool{
         self.has("setcam_unlock") || self.has("setcam_avdistmin") || self.has("setcam_avdistmax")
+    }
+    pub fn tweening(&self,now:Instant)->bool{
+        self.spheres.iter().any(|(_,s)|s.params.moving(now) ||
+            s.value.iter().chain(s.distance.iter()).any(|v|v.moving(now)))
     }
     pub fn frames(&self,inverse:glam::Mat4)->Vec<crate::sphere::SphereEffect>{
         let now=Instant::now();
@@ -472,7 +481,10 @@ impl Rlva {
                         "shownametags"|"touchworld"|"touchattach"|"touchattachother"|"sendchannel");
                     exception==exceptions
                 }).map(rule_text).collect::<Vec<_>>();
-                if !entries.is_empty(){lines.push(format!("{}  {}",&source.to_string()[..8],entries.join(", ")));}
+                if !entries.is_empty(){
+                    let name=self.issuers.get(source).map(String::as_str).unwrap_or("");
+                    lines.push(format!("{name} · {}\n  {}",&source.to_string()[..8],entries.join(", ")));
+                }
             }
         }
         if !self.rejected.is_empty(){lines.push(format!("× {}",self.rejected.iter().cloned().collect::<Vec<_>>().join(", ")));}
@@ -1105,7 +1117,13 @@ impl Rlva {
             self.received=self.received.saturating_add(1);
             let accepted=match c.param {
                 Param::Add|Param::Remove|Param::Clear=>{
-                    let ok=self.change(source,&c);
+                    let ok=if c.param==Param::Remove && SPHERE.contains(&c.behaviour.as_str()){
+                        // MonstaCore also sends redundant modifier releases after setsphere=y.
+                        !self.spheres.iter().any(|(id,_)|*id==source)
+                    }else{self.change(source,&c)};
+                    if ok && self.rules.contains_key(&source){
+                        self.issuers.insert(source,crate::menu::clean(&chat.from_name).chars().take(64).collect());
+                    }
                     let subject=text.split('=').next().unwrap_or_default();
                     for (channel,filter) in self.rules_for("notify",Uuid::nil()).filter_map(|(_,v)|notification_option(v)){
                         if subject.contains(filter) && out.len()<128{
@@ -1416,6 +1434,27 @@ mod tests{
         assert!(!r.can_tp(Uuid::nil(),here,origin+Vec3::Z*10.,here,origin));
     }
     #[test]
+    fn menu_reports_source_exceptions_blocks_and_camera_lock(){
+        let mut m=crate::menu::Menu::default();
+        m.rlv.configure(Settings::default());
+        assert!(m.command(60,"free"));
+        let peer=Uuid::from_u128(17);
+        send(&mut m.rlv,7,&format!("@startim=n,startim:{peer}=add,tplm=n,camdistmax:3=n"));
+        assert_eq!(m.snapshot(22),"locked");
+        assert!(!m.command(60,"free"));
+        assert!(!m.command(41,""));
+        assert_eq!(m.snapshot(23),"tp");
+        assert!(!m.command(12,&format!("d{}",Uuid::from_u128(18))));
+        assert_eq!(m.snapshot(23),"start");
+        let report=m.snapshot(14);
+        let (rules,exceptions)=report.split_once("[E]").unwrap();
+        assert!(rules.contains("tplm") && !rules.contains(&peer.to_string()));
+        assert!(exceptions.contains(&peer.to_string()));
+        m.rlv.configure(Settings{rlv:0,..Default::default()});
+        assert!(m.command(60,"free"));
+        assert_eq!(m.snapshot(23),"");
+    }
+    #[test]
     fn vision_commands_and_independent_release(){
         let mut r=enabled();
         send(&mut r,1,"@setsphere=n,setsphere_mode:4=force,setsphere_param:25/25/0/0=force,setsphere_distmin:3=force,camtextures:11111111-1111-1111-1111-111111111111=n");
@@ -1424,6 +1463,9 @@ mod tests{
         assert_eq!(f[0].params,[25.,25.,0.,0.]);
         assert_eq!(f[0].mode,4);
         assert_eq!(f[1].range,[0.,1.,1.,2.]);
+        send(&mut r,2,"@setsphere_distmin:8=force");
+        assert!(r.tweening(Instant::now()));
+        assert!(!r.tweening(Instant::now()+std::time::Duration::from_secs(6)));
         assert!(r.texture().is_some() && r.locked());
         send(&mut r,1,"@setsphere=y,camtextures:11111111-1111-1111-1111-111111111111=y");
         assert!(r.texture().is_none() && r.spheres.len()==1);

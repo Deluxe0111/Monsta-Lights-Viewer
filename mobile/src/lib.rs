@@ -117,6 +117,7 @@ impl ApplicationHandler for Preview {
                 if self.deadline.is_some(){ return; }
                 self.presented=Some(now);
                 let origin=state.origin;
+                let tweening=state.menu.rlv.tweening(now);
                 let steps=std::mem::take(&mut state.steps);
                 self.camera.settings=state.menu.rlv.camera_settings(state.settings);
                 if state.generation != self.revision {
@@ -135,7 +136,7 @@ impl ApplicationHandler for Preview {
                 let vp = self.camera.advance(dt, size.width as f32 / size.height as f32);
                 let first=if self.camera.live {session::state().first}else{self.camera.first};
                 match gpu.draw(vp, first,origin,self.camera.facing) {
-                    Ok(()) if self.camera.moving() || gpu.motion.moving() || gpu.travelling() => window.request_redraw(),
+                    Ok(()) if tweening || self.camera.moving() || gpu.motion.moving() || gpu.travelling() => window.request_redraw(),
                     Ok(()) => self.last = None,
                     Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                         gpu.resize(size.width, size.height);

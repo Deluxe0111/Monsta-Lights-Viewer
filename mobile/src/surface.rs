@@ -491,6 +491,27 @@ mod tests {
     }
 
     #[test]
+    fn replacement_reserves_one_layer_and_releases_cleanly(){
+        let net=NetClient::new_mobile().unwrap();
+        let mut images=Images::default();
+        let id=Uuid::from_u128(456);
+        images.insert(id,Pixels(vec![]));
+        images.replacement=Some(id);
+        let mut used=Used::default();
+        images.reserve_override(&net,&mut used);
+        for mut paint in [Paint::legacy(Default::default()),Paint::pbr(&PbrMaterial::default())]{
+            images.replace_object(&net,&mut used,&mut paint);
+            assert_eq!(paint.layer,1);
+            assert_eq!(paint.colour,Vec3::ONE);
+        }
+        assert_eq!(used.layers.len(),1);
+        images.replacement=None;
+        let mut paint=Paint::legacy(Default::default());
+        images.replace_object(&net,&mut used,&mut paint);
+        assert_eq!(paint.layer,0);
+    }
+
+    #[test]
     fn worn_bakes_mask_only_matching_body_sections_and_respect_alpha(){
         let net=NetClient::new_mobile().unwrap();
         let mut images=Images::default();
