@@ -1,10 +1,31 @@
-# Monsta Lights Android preview 0.17.0
+# Monsta Lights Android preview 0.18.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. RLVa support is opt-in and partial.
 There is no HUD renderer, terrain or whole-outfit replacement in this build.
+
+## Furniture and texture streaming (0.18.0)
+
+- High now admits 511 unique maps. The first bank has 255 usable 256 px
+  slots and the second has 256 additional 128 px slots. A failed image
+  does not reserve a visible slot during its retry delay. A missing PBR
+  base image can use a resident or recovered legacy diffuse texture with
+  its original UVs and tint. Intentional plain PBR colours remain plain.
+- The seated avatar uses the seat linkset and simulator sit rotation,
+  independent of the camera. While waiting for animations it bends the
+  legs. Seat and linkset-root animations win equal-priority ties. Movement
+  clips no longer carry over when sitting.
+- To test, choose High and turn off **Walk and run only**. Sit on a scripted
+  chair, check animation permission requests, switch between two distinct
+  poses and orbit before standing. With statistics on, **Seat** shows how
+  many selected local avatar clips have loaded out of the number selected
+  while seated. This can include AO clips. It cannot confirm which animation
+  the chair script intended. Check a second viewer for the same pose.
+- Return to a dense room and watch **Tex** as you orbit. The denominator
+  can pass 255 but should stay at or below 511. Check that visible surfaces
+  recover after streaming and that overlays and chat portraits still work.
 
 ## Inventory (0.17.0)
 
@@ -215,12 +236,12 @@ the APK deletes them. The preview uses High initially.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Battery saver | 48 m | 8 m | 6 | 32 m | 95 | 6 |
 | Balanced | 72 m | 16 m | 12 | 56 m | 159 | 10 |
-| High | 96 m | 24 m | 24 | 96 m | 255 | 14 |
+| High | 96 m | 24 m | 24 | 96 m | 511 | 14 |
 
 Presets enable PBR base colours and apply the limits above plus a frame cap
 (30, 45 or 60 FPS respectively). Custom
 appears when those controls no longer match a preset. The map limit controls
-selection per scene. The allocated texture array stays the same size.
+selection per scene. The two GPU texture arrays stay allocated across preset changes.
 Overall draw distance caps the avatar and People radii. Nearby assets
 still depend on simulator delivery, mesh availability and geometry limits.
 
@@ -302,7 +323,7 @@ The counters cover this app process, including earlier logins.
    candidate instances with submitted triangles, cached instances and total
    requested instances, in that order. Offscreen and occluded geometry can
    still be submitted. **Tex** shows resident colour maps used by the batch
-   and unique maps selected for streaming (up to 255). **PBR** counts faces
+   and unique maps selected for streaming (up to 511). **PBR** counts faces
    with a resolved material, including solid colours. **Others** counts
    nearby avatars. Check a printed sign, the floor and a PBR garment.
 5. Compare two avatars with different heights, faces and builds after
