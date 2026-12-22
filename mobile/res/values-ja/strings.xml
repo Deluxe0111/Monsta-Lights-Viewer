@@ -263,4 +263,5 @@
     <string name="bag_script">スクリプト</string>
     <string name="bag_animation">アニメーション</string>
     <string name="bag_gesture">ジェスチャー</string>
+    <string name="seat_stats">着席 %1$s</string>
 </resources>

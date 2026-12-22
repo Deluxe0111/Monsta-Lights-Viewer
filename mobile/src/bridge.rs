@@ -55,6 +55,8 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_status(env:J
     let s = session::state();
     let code = if s.phase == 3 {
         format!("3:{}\n{}/{}/{}  ·  {}/{}  ·  {}  ·  {}", if s.menu.rlv.has("showloc"){""}else{s.region.as_str()}, s.loaded, s.cached, s.total, s.textures,s.wanted,s.pbr,s.avatars)
+            + &s.scene.as_ref().and_then(|scene|scene.motion.seated_clips())
+                .map(|(ready,total)|format!("  ·  {ready}/{total}")).unwrap_or_default()
     } else { format!("{}:", s.phase) };
     drop(s);
     env.new_string(code).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())

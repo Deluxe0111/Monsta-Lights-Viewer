@@ -263,4 +263,5 @@
     <string name="bag_script">Script</string>
     <string name="bag_animation">Animation</string>
     <string name="bag_gesture">Gesture</string>
+    <string name="seat_stats">Seat %1$s</string>
 </resources>

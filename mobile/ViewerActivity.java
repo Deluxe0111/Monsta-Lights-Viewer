@@ -250,7 +250,8 @@ public final class ViewerActivity extends NativeActivity implements InputManager
                     if (end >= 0) {
                         String[] counts = live.substring(end+1).split("  ·  ");
                         detail = options.on(Options.Key.PRIVATE_BAR)?"":"  " + live.substring(0,end);
-                        if (counts.length == 4) detail += "\n" + getString(R.string.stats,counts[0],counts[1],counts[2],counts[3]);
+                        if (counts.length >= 4) detail += "\n" + getString(R.string.stats,counts[0],counts[1],counts[2],counts[3]);
+                        if (counts.length == 5) detail += " · " + getString(R.string.seat_stats,counts[4]);
                     }
                 }
                 statusLabel=states[phase]+detail;

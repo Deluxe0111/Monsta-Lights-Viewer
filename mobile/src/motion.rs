@@ -2,7 +2,7 @@
 use crate::{model::{self,Bindings,Model},shape::{self,Shape,PARAMS}};
 use aurora_assets::Animation;
 use crate::joint_overrides::JointOverrides;
-use aurora_net::{NetClient,FetchRequest,FetchResult,Lane,fetch::ByteRange};
+use aurora_net::{NetClient,FetchRequest,FetchResult,Lane};
 use glam::{Mat4,Quat,Vec3};
 use std::{collections::HashMap,sync::{Arc,LazyLock},time::Instant};
 use uuid::Uuid;
@@ -140,7 +140,7 @@ impl Motions {
         let key=START+self.serial;
         let join=if base.contains('?') {"&"} else if base.ends_with('/') {"?"} else {"/?"};
         net.fetcher.request(FetchRequest {key,url:format!("{base}{join}animatn_id={id}"),
-            range:Some(ByteRange{start:0,end:Some(2*1024*1024-1)}),priority:3.,lane:Lane::Urgent,accept:"*/*"});
+            range:None,priority:3.,lane:Lane::Urgent,accept:"*/*"});
         self.pending.insert(key,id);
         None
     }
@@ -169,7 +169,8 @@ impl Motions {
         }
         // Fetch furniture first. Apply it last on equal joint priorities.
         // A more recent animation wins ties within the same source class.
-        let from_seat=|source:Uuid|!source.is_nil() && seat.is_some_and(|(part,root)|source==part || source==root);
+        if frame.actors.is_empty(){frame.requested_local=list.len();}
+        let from_seat=|source:Uuid|!source.is_nil() && source!=id && seat.is_some_and(|(part,root)|source==part || source==root);
         list.sort_by_key(|t|(from_seat(t.3),t.2));
         let mut clips:Vec<_>=list.into_iter().rev().filter_map(|(clip,_,start,_)|{
             let a=self.clip(net,base,walk_run_asset(clip,shape.male))?;
@@ -225,7 +226,8 @@ impl Actor {
                 }
             }
         }
-        let dz=foot-height*0.5+self.shape.hover+self.overrides.pelvis_fixup();
+        // The simulator has already placed a seated avatar at its sit target.
+        let dz=if self.seated{0.}else{foot-height*0.5+self.shape.hover+self.overrides.pelvis_fixup()};
         let mut matrices=Vec::with_capacity(rig.len());
         for (i,j) in sk.joints.iter().enumerate() {
             if let Some(parent)=j.parent {
@@ -243,12 +245,16 @@ impl Actor {
 #[derive(Clone,Default)]
 pub struct Frame {
     actors:Vec<Actor>,
+    requested_local:usize,
     bindings:Vec<(usize,Bindings,Mat4)>,
     count:usize,
 }
 impl Frame {
     pub fn override_joints(&mut self,actor:usize,id:Uuid,skin:&aurora_assets::SkinInfo) {
         self.actors[actor].overrides.add(&RIG,id,skin);
+    }
+    pub fn seated_clips(&self)->Option<(usize,usize)> {
+        self.actors.first().filter(|a|a.seated).map(|a|(a.clips.len(),self.requested_local))
     }
     pub fn moving(&self)->bool {
         self.actors.iter().any(|a|a.clips.iter().any(|(start,c)|c.looping || start.elapsed().as_secs_f32()<=c.duration))
@@ -322,11 +328,11 @@ mod tests {
         m.assets.insert(ao,LOCOMOTION[&walk_run_asset(ANIM_WALK,false)].clone());
         m.update(avatar,vec![(chair,1),(ao,2),(ANIM_WALK,3)],&[seat,avatar]);
         let mut f=Frame::default();
-        m.actor(&net,None,avatar,Vec3::ZERO,Some((avatar,seat)),&mut f);
-        assert_eq!(f.actors[0].clips.len(),2);
+        m.actor(&net,None,avatar,Vec3::ZERO,Some((Uuid::from_u128(5),seat)),&mut f);
+        assert_eq!(f.seated_clips(),Some((2,2)));
         assert!(Arc::ptr_eq(&f.actors[0].clips[1].1,&clip));
         m.update(avatar,vec![],&[]);
-        m.actor(&net,None,avatar,Vec3::ZERO,Some((avatar,seat)),&mut f);
+        m.actor(&net,None,avatar,Vec3::ZERO,Some((Uuid::from_u128(5),seat)),&mut f);
         m.actor(&net,None,avatar,Vec3::ZERO,None,&mut f);
         let now=Instant::now();
         let knee=RIG.names["mKneeLeft"];

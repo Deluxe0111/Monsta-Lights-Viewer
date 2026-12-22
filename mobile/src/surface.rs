@@ -262,7 +262,7 @@ impl Images {
         changed
     }
 
-    fn insert(&mut self,id:Uuid,p:Pixels) {
+    fn insert(&mut self,id:Uuid,mut p:Pixels) {
         self.clock+=1;
         let slot=if let Some((n,_,_))=self.slots.remove(&id) { n }
             else if self.slots.len()<LAYERS-1 { (self.slots.len()+1) as u32 }
@@ -271,12 +271,23 @@ impl Images {
                 self.slots.remove(&old);
                 n
             };
+        // Bank two starts at mip one. Keep the indices aligned for portraits.
+        if slot as usize>=BANK && p.0.len()>1 {p.0[0]=Vec::new();}
         self.slots.insert(id,(slot,Arc::new(p),self.clock));
     }
 
     // Reuse the decoded 64px mip without reserving a world texture layer.
     pub fn overlay(&mut self,net:&NetClient,id:Uuid)->Option<Vec<u8>>{
-        if let Some((_,pixels,_))=self.slots.get(&id){return pixels.0.first().cloned()}
+        if let Some((_,pixels,_))=self.slots.get(&id){
+            let base=pixels.0.first()?;
+            if !base.is_empty(){return Some(base.clone())}
+            // Overlay consumers always require SIDE × SIDE RGBA.
+            let mut full=Vec::with_capacity((SIDE*SIDE*4) as usize);
+            for row in pixels.0.get(1)?.chunks_exact(SIDE as usize*2){
+                for _ in 0..2{for px in row.chunks_exact(4){full.extend_from_slice(px);full.extend_from_slice(px);}}
+            }
+            return Some(full)
+        }
         self.request(net,Key::Texture(id),Vec::new());
         None
     }
@@ -508,6 +519,17 @@ mod tests {
         assert!(p.pbr && p.layer==0);
     }
 
+    #[test]
+    fn secondary_bank_keeps_correct_overlay_and_portrait_dimensions(){
+        let net=NetClient::new_mobile().unwrap();
+        let mut store=Images::default();
+        for i in 1..BANK {store.insert(Uuid::from_u128(i as u128),Pixels(vec![]));}
+        let id=Uuid::from_u128(900);
+        store.insert(id,Pixels(vec![vec![0;262144],vec![42;65536],vec![8;16384]]));
+        assert!(store.slots[&id].1.0[0].is_empty());
+        assert_eq!(store.overlay(&net,id).unwrap(),vec![42;262144]);
+        assert_eq!(store.portrait(&net,id).unwrap(),vec![8;16384]);
+    }
     #[test]
     fn layer_zero_is_reserved_and_lru_is_bounded() {
         let mut store=Images::default();
