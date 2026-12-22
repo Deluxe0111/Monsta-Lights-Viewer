@@ -37,8 +37,25 @@ final class ChatDock extends LinearLayout {
     ChatDock(ViewerActivity h){
         super(h);host=h;setOrientation(VERTICAL);setVisibility(GONE);
         setPadding(dp(8),0,dp(8),dp(4));
-        preview=new TextView(h);
-        preview.setShadowLayer(dp(3),0,dp(1),Color.BLACK);
+        // Outline the glyphs without putting a panel over the world.
+        preview=new TextView(h){
+            final ColorFilter outline=new PorterDuffColorFilter(0xed08101b,PorterDuff.Mode.SRC_IN);
+            @Override protected void onDraw(Canvas canvas){
+                TextPaint paint=getPaint();
+                Paint.Style style=paint.getStyle();
+                float width=paint.getStrokeWidth();
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(2));
+                ColorFilter normal=paint.getColorFilter();
+                paint.setColorFilter(outline);
+                super.onDraw(canvas);
+                paint.setColorFilter(normal);
+                paint.setStrokeWidth(width);
+                paint.setStyle(style);
+                super.onDraw(canvas);
+            }
+        };
+        preview.setShadowLayer(dp(1),0,dp(1),Color.BLACK);
         preview.setTextColor(Color.WHITE);preview.setMaxLines(4);
         preview.setGravity(Gravity.BOTTOM);preview.setPadding(dp(4),dp(4),dp(4),dp(3));
         preview.setOnClickListener(v->host.openChat(selected));

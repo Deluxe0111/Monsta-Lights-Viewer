@@ -106,6 +106,10 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_command(mut 
     if kind==10 {return u8::from(crate::disk::init(String::from(v)) && crate::disk::limit(session::state().settings.disk))}
     if kind==11 {return u8::from(crate::disk::clear())}
     let mut s=session::state();
+    if kind==61 {
+        s.covered=String::from(v)=="1";
+        drop(s);wake();return 1;
+    }
     if kind==8 {
         let Some(settings)=crate::settings::Settings::parse(&String::from(v)) else {return 0};
         if settings.disk!=s.settings.disk && !crate::disk::limit(settings.disk) {return 0}

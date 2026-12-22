@@ -282,4 +282,5 @@
     <string name="cam_return">Revenir à l’avatar</string>
     <string name="cam_locked">Caméra verrouillée par RLVa.</string>
     <string name="cam_help">Orientez la vue et avancez pour déplacer la caméra. Votre avatar reste sur place.</string>
+    <string name="opt_adaptive">Fréquence d’images adaptative</string>
 </resources>

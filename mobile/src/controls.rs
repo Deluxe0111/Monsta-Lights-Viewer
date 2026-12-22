@@ -114,6 +114,8 @@ impl Camera {
         (self.motion + self.pad).clamp_length_max(1.)
     }
 
+    pub fn interacting(&self)->bool {self.look.is_some() || self.moving()}
+
     pub fn moving(&self) -> bool {
         self.axes().length_squared() > 0.0001 || self.turn.length_squared() > 0.0001
     }

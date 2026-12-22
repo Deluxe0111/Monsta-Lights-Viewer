@@ -282,4 +282,5 @@
     <string name="cam_return">Return to avatar</string>
     <string name="cam_locked">RLVa has locked the camera.</string>
     <string name="cam_help">Look up or down and move forward to fly the camera. Your avatar stays put.</string>
+    <string name="opt_adaptive">Adaptive frame rate</string>
 </resources>

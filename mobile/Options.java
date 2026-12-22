@@ -30,6 +30,7 @@ final class Options {
         AUTOSCROLL("autoscroll",R.string.opt_autoscroll,6,0,1,1,1,"",-1,-1),
         OBJECTS("objects",R.string.opt_objects,6,0,1,1,1,"",-1,-1),
         PEOPLE_RANGE("people_range",R.string.opt_people_range,6,8,96,8,96," m",-1,-1),
+        ADAPTIVE("adaptive",R.string.opt_adaptive,1,0,1,1,1,"",-1,-1),
         FPS("fps",R.string.opt_fps,1,0,6,1,4,"",2,3),
         SHOULDER("shoulder",R.string.opt_shoulder,3,-100,100,5,0,"cm",-1,-1),
         RUN("run",R.string.opt_run,4,0,1,1,0,"",-1,-1),

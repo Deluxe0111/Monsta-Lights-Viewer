@@ -25,6 +25,7 @@ pub struct Settings {
     pub objects:i32,
     pub people_range:i32,
     pub fps:i32,
+    pub adaptive:i32,
     pub shoulder:i32,
     pub run:i32,
     pub bind_x:i32,
@@ -70,7 +71,7 @@ impl Default for Settings {
             autoscroll:1,
             objects:1,
             people_range:96,
-            fps:4,
+            fps:4,adaptive:1,
             shoulder:0,
             run:0,
             bind_x:1,
@@ -119,6 +120,7 @@ impl Settings {
                 "autoscroll" if (0..=1).contains(&n)=>{out.autoscroll=n;1<<20}
                 "objects" if (0..=1).contains(&n)=>{out.objects=n;1<<21}
                 "people_range" if (8..=96).contains(&n)=>{out.people_range=n;1<<22}
+                "adaptive" if (0..=1).contains(&n)=>{out.adaptive=n;1<<42}
                 "fps" if (0..=6).contains(&n)=>{out.fps=n;1<<23}
                 "shoulder" if (-100..=100).contains(&n)=>{out.shoulder=n;1<<24}
                 "run" if (0..=1).contains(&n)=>{out.run=n;1<<25}
@@ -143,20 +145,22 @@ impl Settings {
             if seen&bit!=0 {return None;}
             seen|=bit;
         }
-        (seen==(1<<42)-1).then_some(out)
+        (seen==(1<<43)-1).then_some(out)
     }
-    pub fn next_frame(self,prev:std::time::Instant,now:std::time::Instant)->Option<std::time::Instant>{
-        let rate=[0,15,30,45,60,90,120][self.fps as usize];
-        if rate==0 { return None; }
-        let due=prev+std::time::Duration::from_nanos(1_000_000_000/rate);
-        (due>now).then_some(due)
+    pub fn frame_period(self,idle:bool,covered:bool)->Option<std::time::Duration>{
+        let mut hz=[0u64,15,30,45,60,90,120][self.fps as usize];
+        if self.adaptive!=0 {
+            if covered {hz=5;}
+            else if idle && (hz==0 || hz>30) {hz=30;}
+        }
+        if hz==0 {None} else {Some(std::time::Duration::from_nanos(1_000_000_000/hz))}
     }
     pub fn boom_m(self)->f32 {self.boom as f32/100.}
     pub fn people_m(self)->f32 {self.draw.min(self.people_range) as f32}
 }
 #[test]
 fn preferences_require_one_complete_valid_snapshot() {
-    let defaults="draw=96,near=24,maps=511,pbr=1,fetch=14,avatars=24,avatar_range=96,basic=0,fov=65,boom=335,elevation=38,pad_speed=100,deadzone=16,invert_pad=0,touch_speed=100,invert_touch=0,swap_touch=0,stats=1,awake=0,font=15,autoscroll=1,objects=1,people_range=96,fps=4,shoulder=0,run=0,bind_x=1,bind_y=2,bind_l1=3,bind_r1=4,speech=1,home=0,private_bar=0,disk=2,cpu_skin=1,joint_edits=0,names=0,tags=1,titles=1,bubbles=1,rlv=1,rlv_move=0";
+    let defaults="draw=96,near=24,maps=511,pbr=1,fetch=14,avatars=24,avatar_range=96,basic=0,fov=65,boom=335,elevation=38,pad_speed=100,deadzone=16,invert_pad=0,touch_speed=100,invert_touch=0,swap_touch=0,stats=1,awake=0,font=15,autoscroll=1,objects=1,people_range=96,fps=4,adaptive=1,shoulder=0,run=0,bind_x=1,bind_y=2,bind_l1=3,bind_r1=4,speech=1,home=0,private_bar=0,disk=2,cpu_skin=1,joint_edits=0,names=0,tags=1,titles=1,bubbles=1,rlv=1,rlv_move=0";
     assert_eq!(Settings::parse(defaults),Some(Settings::default()));
     assert!(Settings::parse(&defaults.replace("disk=2","disk=9")).is_none());
     assert!(Settings::parse(&defaults.replace("bind_x=1","bind_x=15")).is_none());
@@ -170,10 +174,15 @@ fn preferences_require_one_complete_valid_snapshot() {
 
 #[test]
 fn pacing_allows_idle_and_unlimited_frames(){
-    let t=std::time::Instant::now();
     let mut s=Settings::default();
-    assert!(s.next_frame(t,t).is_some());
-    assert!(s.next_frame(t,t+std::time::Duration::from_millis(17)).is_none());
+    let hz=|s:Settings,idle,covered|s.frame_period(idle,covered).map(|d|1_000_000_000/d.as_nanos());
+    assert_eq!(hz(s,false,false),Some(60));
+    assert_eq!(hz(s,true,false),Some(30));
+    assert_eq!(hz(s,false,true),Some(5));
+    s.fps=1;
+    assert_eq!(hz(s,true,false),Some(15));
     s.fps=0;
-    assert!(s.next_frame(t,t).is_none());
+    assert_eq!(hz(s,false,false),None);
+    s.adaptive=0;
+    assert_eq!(hz(s,true,true),None);
 }

@@ -19,7 +19,10 @@ impl Travel {
     fn sample(&self,now:Instant)->(Vec3,Quat){
         let dt=now.saturating_duration_since(self.start).as_secs_f32();
         // Coast briefly through packet jitter, then settle at the last confirmed fix.
-        let coast=dt.min(0.18)*(1.-((dt-0.20)/0.32).clamp(0.,1.));
+        // Ease out over 100 ms. Do not reverse during a short network gap.
+        let brake=(dt-0.18).clamp(0.,0.10);
+        let settle=((dt-0.35)/0.35).clamp(0.,1.);
+        let coast=(dt.min(0.18)+brake*(1.-5.*brake))*(1.-settle*settle*(3.-2.*settle));
         let predicted=self.to+self.velocity*coast;
         if dt>=self.seconds {return (predicted,self.target)}
         let t=dt/self.seconds;
@@ -333,8 +336,13 @@ impl Gpu {
         }
     }
 
+    pub fn local_motion(&self,p:Vec3,v:Vec3)->bool{
+        v.length_squared()>0.0025 || self.travel.get(&Uuid::nil()).is_some_and(|t|t.to.distance_squared(p)>0.000001)
+    }
+
     pub fn travelling(&self)->bool {
-        self.travel.values().any(|v|v.start.elapsed().as_secs_f32()<(if v.velocity!=Vec3::ZERO {0.52}else{v.seconds}))
+        let now=Instant::now();
+        self.travel.values().any(|v|now.duration_since(v.start).as_secs_f32()<(if v.velocity!=Vec3::ZERO {0.70}else{v.seconds}))
     }
 
     pub fn draw(&mut self, mut matrix: glam::Mat4, first:bool, origin:Option<Vec3>,yaw:f32) -> Result<(), w::SurfaceError> {
@@ -347,9 +355,14 @@ impl Gpu {
         if self.indexed.is_some() {
             let now=std::time::Instant::now();
             // Update rigid anchors and weighted vertices from the same instant.
-            let due=self.last_pose.is_none_or(|last|now.duration_since(last).as_micros()>=33_000);
+            let period=std::time::Duration::from_nanos(33_333_333);
+            let tick=self.last_pose.map_or(now,|last|{
+                let due=last+period;
+                if now.saturating_duration_since(due)>period {now}else{due}
+            });
             let moving=self.motion.moving();
-            if self.cpu_scene.as_ref().is_none_or(|s|s.skin_ranges.is_empty()) || self.last_pose.is_none() || (moving && due) || (self.was_moving && !moving) {
+            let weighted=self.cpu_scene.as_ref().is_some_and(|s|!s.skin_ranges.is_empty());
+            if self.last_pose.is_none() || (moving && (!weighted || now>=tick)) || (self.was_moving && !moving) {
                 self.was_moving=moving;
                 let data=self.motion.matrices(now);
                 self.queue.write_buffer(&self.bones,0,bytemuck::cast_slice(&data));
@@ -360,8 +373,8 @@ impl Gpu {
                         self.queue.write_buffer(&self.vertices,(start*std::mem::size_of::<Vertex>()) as u64,
                             bytemuck::cast_slice(points));
                     });
-                    self.last_pose=Some(now);
                 }
+                self.last_pose=Some(tick.min(now));
             }
         }
         if let Some(scene)=&self.cpu_scene && let Some(&(_,base,_))=scene.roots.first(){
@@ -682,6 +695,10 @@ fn packet_gap_coasts_then_stops(){
     track.packet(Vec3::ZERO,Quat::IDENTITY,Vec3::X*2.,t);
     let at=|ms|t+Duration::from_millis(ms);
     assert!((track.sample(at(150)).0.x-0.3).abs()<0.001);
+    for ms in 180..350 {
+        assert!(track.sample(at(ms+1)).0.x+1e-6>=track.sample(at(ms)).0.x);
+    }
+    assert!(track.sample(at(350)).0.x<=0.461);
     track.packet(Vec3::X*0.3,Quat::IDENTITY,Vec3::X*2.,at(150));
     assert!((track.sample(at(200)).0.x-0.4).abs()<0.001);
     assert_eq!(track.sample(at(900)).0,Vec3::X*0.3);

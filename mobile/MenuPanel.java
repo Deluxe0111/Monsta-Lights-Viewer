@@ -119,9 +119,9 @@ final class MenuPanel extends LinearLayout {
     private void notice(int id) {line(label(str(id),15,MUTED));}
     private void tile(int n,LinearLayout parent) {
         LinearLayout card=new LinearLayout(c);card.setOrientation(VERTICAL);card.setGravity(Gravity.CENTER);
-        card.setMinimumHeight(dp(90));card.setPadding(0,dp(8),0,dp(4));
-        card.addView(new Glyph(c,n),new LayoutParams(dp(35),dp(35)));
-        TextView name=label(str(TITLES[n]),16,INK);name.setGravity(Gravity.CENTER);
+        card.setMinimumHeight(dp(68));card.setPadding(0,dp(3),0,dp(2));
+        card.addView(new Glyph(c,n),new LayoutParams(dp(29),dp(29)));
+        TextView name=label(str(TITLES[n]),14,INK);name.setGravity(Gravity.CENTER);
         if(n==9)badge=name;
         name.setTypeface(Typeface.DEFAULT_BOLD);card.addView(name);
         card.setContentDescription(str(TITLES[n]));
@@ -129,19 +129,28 @@ final class MenuPanel extends LinearLayout {
         LayoutParams lp=new LayoutParams(0,-1,1);lp.setMargins(dp(4),dp(4),dp(4),dp(4));
         parent.addView(card,lp);
     }
+    private int gridColumns(int width){
+        return width>=dp(560)?4:width>=dp(405)?3:2;
+    }
     private void grid() {
         content.removeAllViews();
-        columns=getWidth()>=dp(405)?3:2;
+        columns=gridColumns(getWidth());
         int[] pages={1,2,11,3,4,5,6,7,9,10,12};
         for(int k=0;k<pages.length;k+=columns) {
             LinearLayout r=row();
-            for(int j=0;j<columns && k+j<pages.length;j++)tile(pages[k+j],r);
+            for(int j=0;j<columns;j++){
+                if(k+j<pages.length)tile(pages[k+j],r);
+                else {
+                    LayoutParams lp=new LayoutParams(0,0,1);
+                    lp.setMargins(dp(4),0,dp(4),0);r.addView(new Space(c),lp);
+                }
+            }
             content.addView(r,new LayoutParams(-1,-2,1));
         }
     }
     @Override protected void onSizeChanged(int w,int h,int oldw,int oldh) {
         super.onSizeChanged(w,h,oldw,oldh);
-        if (page==0 && columns!=(w>=dp(405)?3:2)) post(()->{if(page==0)grid();});
+        if (page==0 && columns!=gridColumns(w)) post(()->{if(page==0)grid();});
     }
     boolean back() {
         if(page==6 && (section!=0 || confirming)){settingsPage(confirming?section:0);return true;}
@@ -326,12 +335,14 @@ final class MenuPanel extends LinearLayout {
                     }else Toast.makeText(c,R.string.cam_locked,Toast.LENGTH_SHORT).show();
                 }));
                 if(free)notice(R.string.cam_help);
+                LinearLayout viewpoints=row();
                 for(int i=0;i<2;i++){
                     boolean target=i==0;
                     TextView b=button(target?R.string.first_person:R.string.third_person,v->{host.setCamera(target);tick();});
                     if(!free && host.first==target)b.setBackground(box(0xff245057));
-                    line(b);
+                    cell(viewpoints,b);
                 }
+                line(viewpoints);
                 for(Options.Key k:Options.Key.values())if(k.section==3)setting(k);
                 break;
             case 5:
@@ -555,19 +566,19 @@ final class MenuPanel extends LinearLayout {
             }
         }
     }
+    private void cell(LinearLayout r,View item){
+        LayoutParams lp=new LayoutParams(0,-2,1);
+        lp.setMargins(dp(3),0,dp(3),0);r.addView(item,lp);
+    }
+    private void pair(View a,View b){
+        LinearLayout r=row();cell(r,a);cell(r,b);line(r);
+    }
     private void movement(boolean flying){
-        line(actionButton(R.string.act_stand,35,"",false));
-        if(!flying){
-            line(actionButton(R.string.act_sit,36,"",false));
-            line(actionButton(R.string.act_jump,37,"",false));
-        }
-        line(actionButton(flying?R.string.act_land:R.string.act_fly,38,"",false));
-        if(flying){
-            line(actionButton(R.string.act_up,39,"",false));
-            line(actionButton(R.string.act_down,40,"",false));
-        }
-        line(actionButton(R.string.act_home,41,"",true));
-        line(actionButton(R.string.act_release,44,"",true));
+        pair(actionButton(R.string.act_stand,35,"",false),
+             actionButton(flying?R.string.act_land:R.string.act_fly,38,"",false));
+        if(flying)pair(actionButton(R.string.act_up,39,"",false),actionButton(R.string.act_down,40,"",false));
+        else pair(actionButton(R.string.act_sit,36,"",false),actionButton(R.string.act_jump,37,"",false));
+        pair(actionButton(R.string.act_home,41,"",true),actionButton(R.string.act_release,44,"",true));
     }
     private void inventorySearch(){
         footer=row();

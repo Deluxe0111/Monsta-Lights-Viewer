@@ -1,5 +1,7 @@
 # Aurora Viewer architecture
 
+Android 0.21.0 keeps render scheduling independent of simulator updates. The primary menu reports coverage through command 61. Adaptive pacing considers local input, local travel and RLVa transitions. Remote animations keep redrawing at the idle cap. CPU skinning uses a separate 30 Hz clock. Travel predictions brake before correcting to the last confirmed position.
+
 Android 0.20.0 keeps viewer settings device-wide. Each saved login has a random row ID with separately encrypted name and password fields. Android Keystore AES-GCM binds each ciphertext to its row and field. The picker reads names only. An opt-in save stages encrypted data and commits both fields together once phase 3 confirms arrival. MFA codes are excluded. CI uses a separate PKCS12 signing identity for Update artifacts. Disposable builds are labelled separately and must never replace an installed Update build.
 
 Android 0.19.0 shares the desktop RLVa sphere shader. The mobile wgpu 24 adapter allocates intermediate targets only during effects. Reverse-Z reconstruction uses the inverse camera matrix before scenery rebasing, so the local avatar is at zero. Each issuer owns its own modifier state. Camera texture rules reserve a streamed layer before scenery selection. Detached movement sends zero walking axes and offsets the simulator interest camera alongside the rendered view. Camera locks restore follow mode.

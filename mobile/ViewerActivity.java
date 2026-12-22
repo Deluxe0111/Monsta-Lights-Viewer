@@ -76,12 +76,12 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         label.setVisibility(split?View.GONE:View.VISIBLE);
         view.setVisibility(!split && online()?View.VISIBLE:View.GONE);
         action.setVisibility(split?View.GONE:View.VISIBLE);
-        menuButton.setText(R.string.menu);
-        bar.setBackgroundColor(split?Color.TRANSPARENT:0xCE10162A);
+        bar.setBackgroundColor(split?Color.TRANSPARENT:0x7510162A);
         bar.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
     }
     private void updateLabel(){
-        label.setText(stats?statusLabel:statusLabel.split("\\n",2)[0]);
+        String next=summary();
+        if(!next.contentEquals(label.getText()))label.setText(next);
     }
     void setCamera(boolean target){
         if(!online())return;
@@ -118,6 +118,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         if(menu!=null){menu.open(0);return;}
         menu=new MenuPanel(this,this,false);
         root.addView(menu,new FrameLayout.LayoutParams(-1,-1));
+        command(61,"1");
     }
     private void toggleMenu(){
         if(lower!=null && lower.isShowing()){menu.open(0);return;}
@@ -141,7 +142,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
             lower=null;menu=null;
             old.dismiss();
         }else if(menu!=null){
-            menu.open(0);root.removeView(menu);menu=null;
+            menu.open(0);root.removeView(menu);menu=null;command(61,"0");
         }
         chrome();
     }
@@ -264,7 +265,8 @@ public final class ViewerActivity extends NativeActivity implements InputManager
                 if (phase != 3) { first = false; view.setText(R.string.first); }
             }
             String pending=online()?panel(18):"0";
-            menuButton.setText(getString(R.string.menu)+(pending.equals("0")?"":" · "+pending));
+            String title=getString(R.string.menu)+(pending.equals("0")?"":" · "+pending);
+            if(!title.contentEquals(menuButton.getText()))menuButton.setText(title);
             dock.tick();
             if(menu!=null)menu.tick();
             main.postDelayed(this, 350);
@@ -358,12 +360,20 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         menuButton.setOnClickListener(v->toggleMenu());
         menuButton.setOnLongClickListener(v->{route(-1);return true;});
         for(Button b:new Button[]{view,menuButton,action}){
+            android.graphics.drawable.GradientDrawable chip=new android.graphics.drawable.GradientDrawable();
+            chip.setColor(0xda172237);chip.setCornerRadius(pad);
+            b.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x5597eed9),chip,null));
+            b.setTextColor(Color.WHITE);b.setAllCaps(false);b.setMinHeight(4*pad);
             b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(pad,0,pad,0);b.setTextSize(12);
         }
         label.setTextSize(12);
-        bar.addView(menuButton);
-        bar.addView(view);
-        bar.addView(action);
+        label.setShadowLayer(3,0,1,Color.BLACK);
+        label.setOnClickListener(v->options.set(Options.Key.STATS,stats?0:1));
+        for(Button b:new Button[]{menuButton,view,action}){
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);
+            lp.setMargins(pad/3,pad/4,0,pad/4);bar.addView(b,lp);
+        }
         layout.addView(bar,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
         layout.setOnApplyWindowInsetsListener((v,in) -> {
             int bottom=in.getSystemWindowInsetBottom();

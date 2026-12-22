@@ -7,6 +7,7 @@ use std::{collections::HashMap, sync::{LazyLock, Mutex, MutexGuard}, time::{Dura
 pub struct State {
     pub menu:crate::menu::Menu,
     pub settings:crate::settings::Settings,
+    pub covered:bool,
     pub phase: i32, // See status mapping in ViewerActivity.
     pub stop: bool,
     pub generation: u64,
@@ -539,7 +540,10 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                                 if last_walk.is_none() || frame.elapsed()>=Duration::from_millis(300){dirty=true;}
                                 last_walk=Some(Instant::now());
                             }
-                        }else{dirty=true;}
+                        }else if item.position!=u.position || item.rotation!=u.rotation ||
+                            (!item.avatar && u.state!=0 && item.point!=u.state.rotate_left(4)) {
+                            dirty=true;
+                        }
                         item.position = u.position;
                         item.rotation = u.rotation;
                         if !item.avatar && u.state!=0 {item.point=u.state.rotate_left(4);}

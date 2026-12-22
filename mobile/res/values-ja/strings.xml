@@ -282,4 +282,5 @@
     <string name="cam_return">アバターに戻る</string>
     <string name="cam_locked">RLVa によりカメラが固定されています。</string>
     <string name="cam_help">上下を向いて前進するとカメラだけが移動します。</string>
+    <string name="opt_adaptive">自動フレームレート調整</string>
 </resources>

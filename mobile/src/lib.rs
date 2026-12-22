@@ -36,6 +36,7 @@ struct Preview {
     camera: controls::Camera,
     last: Option<Instant>,
     presented: Option<Instant>,
+    active: Option<Instant>,
     deadline: Option<Instant>,
     revision: u64,
 }
@@ -82,6 +83,7 @@ impl ApplicationHandler for Preview {
         session::stop();
         self.deadline=None;
         self.presented=None;
+        self.active=None;
         self.gpu = None;
         self.window = None;
         self.camera.cancel();
@@ -113,11 +115,22 @@ impl ApplicationHandler for Preview {
             WindowEvent::RedrawRequested if size.width > 0 && size.height > 0 => {
                 let mut state = session::state();
                 let now=Instant::now();
-                self.deadline=self.presented.and_then(|prev|state.settings.next_frame(prev,now));
-                if self.deadline.is_some(){ return; }
-                self.presented=Some(now);
-                let origin=state.origin;
                 let tweening=state.menu.rlv.tweening(now);
+                if self.camera.interacting() || tweening || self.active.is_none() ||
+                    state.steps.get(&uuid::Uuid::nil()).is_some_and(|&(p,_,v)|gpu.local_motion(p,v)) {
+                    self.active=Some(now);
+                }
+                let idle=self.active.is_some_and(|t|now.duration_since(t).as_secs()>=2);
+                let period=state.settings.frame_period(idle,state.covered);
+                // Carry small scheduler delays forward without bursting after a stall.
+                let slot=self.presented.zip(period).map_or(now,|(prev,step)|{
+                    let due=prev+step;
+                    if now.saturating_duration_since(due)>step/4 {now}else{due}
+                });
+                self.deadline=(slot>now).then_some(slot);
+                if self.deadline.is_some(){ return; }
+                self.presented=Some(slot);
+                let origin=state.origin;
                 let steps=std::mem::take(&mut state.steps);
                 self.camera.settings=state.menu.rlv.camera_settings(state.settings);
                 if state.generation != self.revision {
