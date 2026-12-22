@@ -1,10 +1,30 @@
-# Monsta Lights Android preview 0.18.0
+# Monsta Lights Android preview 0.18.1
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. RLVa support is opt-in and partial.
 There is no HUD renderer, terrain or whole-outfit replacement in this build.
+
+## Stand-up and RLVa checks (0.18.1)
+
+- Stand after changing poses on a linked chair, then walk and sit again.
+  Compare with a second viewer. The previous seat's motions should stop,
+  your AO should remain active and the new sit should be allowed to replay.
+  A simulator animation without any known source cannot be safely attributed
+  to furniture.
+- Enable RLVa before login. Test normal speech, an emote and a channel 11
+  command with a single redirect device. Compare Local on both clients.
+  Duplicate callbacks for the same redirected text within 250 ms are ignored.
+  After a redirect, identical echoes from the same owned object and name
+  within 500 ms are filtered locally. Separate script channels remain distinct.
+- In an open IM window apply sendim, recvim and startim separately. Sending
+  and receiving have separate notices. Starting a conversation is distinct
+  from continuing one with existing messages. Check that a draft remains
+  while sending is disabled, blocked arrivals never enter history and a
+  release restores the controls. Try a non-exempt contact first, then an
+  explicit exception. In Settings → RLVa inspect the active rules, including
+  UUID exceptions. Some products exempt the owner or locker by default.
 
 ## Furniture and texture streaming (0.18.0)
 
