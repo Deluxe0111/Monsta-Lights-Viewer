@@ -1,10 +1,14 @@
-# Monsta Lights Android preview 0.22.0
+# Monsta Lights Android preview 0.22.1
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. RLVa is on by default with partial command support.
 There is no HUD renderer, terrain or whole-outfit replacement in this build.
+
+## Returning from another app (0.22.1)
+
+With background sessions enabled, test quick app switching, a longer switch and a screen lock in portrait and landscape. Verify the menu and world both return, check the online status and compare chat continuity. The viewer retries the graphics context after three seconds without a submitted frame. If no frame has been submitted after seven seconds, use Retry 3D view without logging out. If the controls are visible over a blank view, Camera also provides Retry 3D view. Frame submission cannot verify the final Android compositor output.
 
 ## Background sessions (0.22.0)
 

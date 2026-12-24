@@ -6,6 +6,50 @@ use jni::{JNIEnv, objects::{JClass,JString,JCharArray}, sys::jstring};
 use std::sync::Mutex;
 use winit::event_loop::EventLoopProxy;
 
+// A late frame from before a switch cannot acknowledge a new surface.
+#[derive(Default)]
+pub struct Presentation {
+    request:std::sync::atomic::AtomicU64,
+    shown:std::sync::atomic::AtomicU64,
+    rebuild:std::sync::atomic::AtomicU64,
+}
+use std::sync::atomic::Ordering::SeqCst;
+impl Presentation {
+    pub fn begin(&self){self.request.fetch_add(1,SeqCst);}
+    pub fn ticket(&self)->u64 {self.request.load(SeqCst)}
+    pub fn presented(&self,ticket:u64){self.shown.store(ticket,SeqCst);}
+    fn pending(&self)->bool {self.ticket()!=self.shown.load(SeqCst)}
+    fn retry(&self){self.rebuild.store(self.ticket(),SeqCst);}
+    pub fn take_retry(&self,ticket:u64)->bool{
+        ticket!=0 && self.shown.load(SeqCst)!=ticket &&
+            self.rebuild.compare_exchange(ticket,0,SeqCst,SeqCst).is_ok()
+    }
+}
+pub static DISPLAY:Presentation=Presentation{
+    request:std::sync::atomic::AtomicU64::new(0),
+    shown:std::sync::atomic::AtomicU64::new(0),
+    rebuild:std::sync::atomic::AtomicU64::new(0),
+};
+
+#[test]
+fn late_frames_and_retries_do_not_cross_resumes(){
+    let d=Presentation::default();
+    d.begin();
+    let old=d.ticket();
+    d.retry();
+    d.begin();
+    d.presented(old);
+    assert!(d.pending());
+    let current=d.ticket();
+    assert!(!d.take_retry(current));
+    d.retry();
+    assert!(d.take_retry(current));
+    assert!(!d.take_retry(current));
+    d.retry();
+    d.presented(current);
+    assert!(!d.pending() && !d.take_retry(current));
+}
+
 pub static WAKE: Mutex<Option<EventLoopProxy<()>>> = Mutex::new(None);
 static INPUT: Mutex<Vec<(i32,i32,[f32;4])>> = Mutex::new(Vec::new());
 
@@ -103,6 +147,13 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_panel(env:JN
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_command(mut env:JNIEnv,_:JClass,kind:i32,value:JString)->u8 {
     let Ok(v)=env.get_string(&value) else {return 0};
+    if kind==64 {
+        DISPLAY.begin();
+        if String::from(v)=="retry"{DISPLAY.retry();}
+        wake();return 1
+    }
+    if kind==65 {return u8::from(DISPLAY.pending())}
+    if kind==66 {if DISPLAY.pending(){DISPLAY.retry();wake();}return 1}
     if kind==10 {return u8::from(crate::disk::init(String::from(v)) && crate::disk::limit(session::state().settings.disk))}
     if kind==11 {return u8::from(crate::disk::clear())}
     let mut s=session::state();

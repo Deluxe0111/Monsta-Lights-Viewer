@@ -288,4 +288,5 @@
     <string name="session_channel">Monsta Lights · オンライン</string>
     <string name="session_return">タップしてビューアに戻る</string>
     <string name="session_failed">接続を維持できません。通知設定を確認してください。アプリを離れるとログアウトします。</string>
+    <string name="restore_view">3D表示を再試行</string>
 </resources>

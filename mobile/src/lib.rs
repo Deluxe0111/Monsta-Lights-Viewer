@@ -39,6 +39,7 @@ struct Preview {
     active: Option<Instant>,
     deadline: Option<Instant>,
     revision: u64,
+    display_ticket:u64,
 }
 
 impl ApplicationHandler for Preview {
@@ -56,21 +57,15 @@ impl ApplicationHandler for Preview {
     }
 
     fn resumed(&mut self, events: &ActiveEventLoop) {
-        if self.gpu.is_some() { return; }
-        let window = match events.create_window(Window::default_attributes()) {
-            Ok(window) => Arc::new(window),
-            Err(err) => return fail(events, err),
-        };
-        let mut gpu = match pollster::block_on(gpu::Gpu::new(window.clone())) {
-            Ok(g) => g,
-            Err(err) => return fail(events, err),
-        };
-        let size = window.inner_size();
-        gpu.resize(size.width, size.height);
-        window.request_redraw();
-        self.revision = u64::MAX;
-        self.window = Some(window);
-        self.gpu = Some(gpu);
+        if self.window.is_none(){
+            self.window=Some(match events.create_window(Window::default_attributes()) {
+                Ok(window)=>Arc::new(window),
+                Err(err)=>return fail(events,err),
+            });
+        }
+        self.display_ticket=u64::MAX;
+        self.deadline=None;
+        self.window.as_ref().unwrap().request_redraw();
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, _: ()) {
@@ -91,14 +86,14 @@ impl ApplicationHandler for Preview {
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) else { return };
+        let Some(window)=&self.window else {return};
         if window.id() != id { return; }
         let size = window.inner_size();
         match event {
             WindowEvent::CloseRequested => events.exit(),
-            WindowEvent::Resized(s) => {
+            WindowEvent::Resized(_) => {
                 self.camera.cancel();
-                gpu.resize(s.width, s.height);
+                self.display_ticket=u64::MAX;
                 window.request_redraw();
             }
             WindowEvent::Focused(false) => self.camera.cancel(),
@@ -112,8 +107,35 @@ impl ApplicationHandler for Preview {
                 }
                 window.request_redraw();
             }
-            WindowEvent::RedrawRequested if size.width > 0 && size.height > 0 => {
-                let mut state = session::state();
+            WindowEvent::RedrawRequested => {
+                if session::state().background {self.deadline=None;self.last=None;return;}
+                if size.width==0 || size.height==0 {
+                    self.deadline=Some(Instant::now()+std::time::Duration::from_millis(120));
+                    return;
+                }
+                let ticket=bridge::DISPLAY.ticket();
+                if bridge::DISPLAY.take_retry(ticket) {self.gpu=None;}
+                if self.gpu.is_none(){
+                    match pollster::block_on(gpu::Gpu::new(window.clone())){
+                        Ok(g)=>self.gpu=Some(g),
+                        Err(err)=>{
+                            log::error!("Surface creation failed: {err}");
+                            // Keep the live session intact. The Android return check
+                            // can retry once the native window has settled.
+                            self.deadline=None;
+                            return;
+                        }
+                    }
+                    self.revision=u64::MAX;
+                }
+                let gpu=self.gpu.as_mut().unwrap();
+                if self.display_ticket!=ticket || !gpu.ready(size.width,size.height){
+                    self.display_ticket=ticket;
+                    self.last=None;
+                    self.presented=None;
+                    gpu.resize(size.width,size.height);
+                }
+                let mut state=session::state();
                 if state.background {self.deadline=None;self.last=None;return;}
                 let now=Instant::now();
                 let tweening=state.menu.rlv.tweening(now);
@@ -150,14 +172,22 @@ impl ApplicationHandler for Preview {
                 let vp = self.camera.advance(dt, size.width as f32 / size.height as f32);
                 let first=if self.camera.live {session::state().first}else{self.camera.first};
                 match gpu.draw(vp, first,origin,self.camera.facing) {
-                    Ok(()) if tweening || self.camera.moving() || gpu.motion.moving() || gpu.travelling() => window.request_redraw(),
-                    Ok(()) => self.last = None,
-                    Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                        gpu.resize(size.width, size.height);
-                        window.request_redraw();
+                    Ok(())=>{
+                        bridge::DISPLAY.presented(ticket);
+                        if tweening || self.camera.moving() || gpu.motion.moving() || gpu.travelling(){
+                            window.request_redraw();
+                        }else{self.last=None;}
                     }
-                    Err(wgpu::SurfaceError::Timeout) => window.request_redraw(),
-                    Err(err) => fail(events, err),
+                    Err(wgpu::SurfaceError::Lost)=>{
+                        self.gpu=None;
+                        self.deadline=Some(Instant::now()+std::time::Duration::from_millis(250));
+                    }
+                    Err(wgpu::SurfaceError::Outdated)=>{
+                        self.display_ticket=u64::MAX;
+                        self.deadline=Some(Instant::now()+std::time::Duration::from_millis(80));
+                    }
+                    Err(wgpu::SurfaceError::Timeout)=>window.request_redraw(),
+                    Err(err)=>fail(events,err),
                 }
             }
             _ => {}

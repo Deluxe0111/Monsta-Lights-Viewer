@@ -315,6 +315,10 @@ impl Gpu {
         changed_blocks(old,bytes,|offset,part|self.queue.write_buffer(&self.vertices,offset as u64,part));
     }
 
+    pub fn ready(&self,width:u32,height:u32)->bool {
+        self.depth.is_some() && self.config.width==width && self.config.height==height
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
         self.depth = None;
         if width == 0 || height == 0 { return; }
@@ -346,7 +350,7 @@ impl Gpu {
     }
 
     pub fn draw(&mut self, mut matrix: glam::Mat4, first:bool, origin:Option<Vec3>,yaw:f32) -> Result<(), w::SurfaceError> {
-        let Some(depth) = &self.depth else { return Ok(()) };
+        let Some(depth) = &self.depth else { return Err(w::SurfaceError::Outdated) };
         let inverse=matrix.inverse();
         let effects=crate::session::state().menu.rlv.frames(inverse);
         let size=(self.config.width,self.config.height);

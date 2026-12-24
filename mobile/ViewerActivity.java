@@ -384,6 +384,11 @@ public final class ViewerActivity extends NativeActivity implements InputManager
                 in.getSystemWindowInsetRight(),bottom);
             return in;
         });
+        recover=new Button(this);
+        recover.setVisibility(View.GONE);
+        recover.setText(R.string.restore_view);
+        recover.setOnClickListener(v->retryView());
+        layout.addView(recover,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
         overlay.setContentView(layout);
         overlay.show();
         w.setLayout(-1,-1);
@@ -538,10 +543,46 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         try{startForegroundService(service);}
         catch(RuntimeException denied){Toast.makeText(this,R.string.session_failed,Toast.LENGTH_LONG).show();}
     }
+    private Button recover;
+    private int checks;
+    private final Runnable checkFrame=new Runnable(){
+        @Override public void run(){
+            if(!active)return;
+            if(!command(65,"")){
+                recover.setVisibility(View.GONE);
+                return;
+            }
+            if(++checks==6)command(66,"");
+            if(checks>=14)recover.setVisibility(View.VISIBLE);
+            main.postDelayed(this,checks>=14?1500:500);
+        }
+    };
+    void retryView(){
+        if(!active)return;
+        restoreView(true);
+        if(menu!=null && lower==null)hideMenu();
+    }
+    private void restoreView(){restoreView(false);}
+    private void restoreView(boolean force){
+        if(!active || recover==null)return;
+        checks=0;
+        main.removeCallbacks(checkFrame);
+        recover.setVisibility(View.GONE);
+        command(64,force?"retry":"");
+        main.postDelayed(checkFrame,500);
+    }
+    @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height){
+        super.surfaceChanged(holder,format,width,height);
+        if(width>0 && height>0)restoreView();
+    }
     @Override protected void onResume() {
         super.onResume();
         active=true;
         SessionService.background(false);
+        overlay.show();
+        root.requestLayout();
+        root.invalidate();
+        restoreView();
         if(!SessionService.ready())requested=false;
         hud.start();
         command(10,getCacheDir().getAbsolutePath());
@@ -554,6 +595,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     }
     @Override protected void onPause() {
         active=false;
+        main.removeCallbacks(checkFrame);
         hud.stop();
         displays.unregisterDisplayListener(this);
         detach();
@@ -562,6 +604,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         super.onPause();
     }
     @Override protected void onStop() {
+        overlay.hide();
         accounts.discard();
         if(isFinishing() || !requested || !options.on(Options.Key.BACKGROUND) || !SessionService.background(true)){
             dock.clear();

@@ -343,6 +343,7 @@ final class MenuPanel extends LinearLayout {
                     cell(viewpoints,b);
                 }
                 line(viewpoints);
+                line(button(R.string.restore_view,v->host.retryView()));
                 for(Options.Key k:Options.Key.values())if(k.section==3)setting(k);
                 break;
             case 5:

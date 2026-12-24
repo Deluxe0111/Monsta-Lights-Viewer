@@ -288,4 +288,5 @@
     <string name="session_channel">Monsta Lights · En ligne</string>
     <string name="session_return">Touchez pour revenir</string>
     <string name="session_failed">Session en arrière-plan indisponible. Vérifiez les notifications. Quitter entraînera la déconnexion.</string>
+    <string name="restore_view">Relancer la vue 3D</string>
 </resources>
