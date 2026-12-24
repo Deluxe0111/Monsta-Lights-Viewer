@@ -80,7 +80,7 @@ impl ApplicationHandler for Preview {
 
     fn suspended(&mut self, _: &ActiveEventLoop) {
         // Release the Vulkan surface before Android destroys its native window.
-        session::stop();
+        // Surface loss can precede Activity.onStop. Java owns the logout decision.
         self.deadline=None;
         self.presented=None;
         self.active=None;
@@ -114,6 +114,7 @@ impl ApplicationHandler for Preview {
             }
             WindowEvent::RedrawRequested if size.width > 0 && size.height > 0 => {
                 let mut state = session::state();
+                if state.background {self.deadline=None;self.last=None;return;}
                 let now=Instant::now();
                 let tweening=state.menu.rlv.tweening(now);
                 if self.camera.interacting() || tweening || self.active.is_none() ||

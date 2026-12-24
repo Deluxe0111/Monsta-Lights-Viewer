@@ -18,7 +18,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     private static native void input(int kind, int id, float x, float y, float z, float w);
     private static native void connect(String user, char[] secret, String code, String install, String version, boolean restore);
     private static native String status();
-    private static native void logout();
+    static native void logout();
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private Dialog overlay;
@@ -32,6 +32,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         stats=options.on(Options.Key.STATS);
         updateLabel();
         root.setKeepScreenOn(options.on(Options.Key.AWAKE));
+        syncSession();
     }
     static native String panel(int page);
     static native boolean command(int kind,String value);
@@ -244,6 +245,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
                 last = current;
                 int sep = current.indexOf(':');
                 phase = Integer.parseInt(current.substring(0,sep));
+                syncSession();
                 if(!accounts.finish(phase))Toast.makeText(ViewerActivity.this,R.string.save_failed,Toast.LENGTH_LONG).show();
                 String[] states = getResources().getStringArray(R.array.states);
                 String detail = "";
@@ -509,9 +511,38 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         });
     }
 
+    private boolean requested;
+    boolean allowSessionNotification(){
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},620);
+            return false;
+        }
+        return true;
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(code,permissions,results);
+        if(code==620){
+            boolean granted=results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED;
+            options.set(Options.Key.BACKGROUND,granted?1:0);
+            if(!granted)Toast.makeText(this,R.string.session_failed,Toast.LENGTH_LONG).show();
+            if(menu!=null)menu.backgroundChanged();
+        }
+    }
+    private void syncSession(){
+        if(!active)return;
+        boolean want=options.on(Options.Key.BACKGROUND) && (online() || (phase==2 && requested));
+        if(requested==want)return;
+        requested=want;
+        Intent service=new Intent(this,SessionService.class);
+        if(!want){stopService(service);return;}
+        try{startForegroundService(service);}
+        catch(RuntimeException denied){Toast.makeText(this,R.string.session_failed,Toast.LENGTH_LONG).show();}
+    }
     @Override protected void onResume() {
         super.onResume();
         active=true;
+        SessionService.background(false);
+        if(!SessionService.ready())requested=false;
         hud.start();
         command(10,getCacheDir().getAbsolutePath());
         options.apply();
@@ -530,8 +561,19 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         getSystemService(InputManager.class).unregisterInputDeviceListener(this);
         super.onPause();
     }
-    @Override protected void onStop() { accounts.discard(); dock.clear(); logout(); super.onStop(); }
+    @Override protected void onStop() {
+        accounts.discard();
+        if(isFinishing() || !requested || !options.on(Options.Key.BACKGROUND) || !SessionService.background(true)){
+            dock.clear();
+            logout();
+            requested=false;
+            stopService(new Intent(this,SessionService.class));
+        }
+        super.onStop();
+    }
     @Override protected void onDestroy() {
+        logout();
+        stopService(new Intent(this,SessionService.class));
         if (form != null) form.dismiss();
         if (overlay != null) overlay.dismiss();
         super.onDestroy();

@@ -106,6 +106,14 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_command(mut 
     if kind==10 {return u8::from(crate::disk::init(String::from(v)) && crate::disk::limit(session::state().settings.disk))}
     if kind==11 {return u8::from(crate::disk::clear())}
     let mut s=session::state();
+    if kind==62 {return u8::from(matches!(s.phase,2|3) && !s.stop)}
+    if kind==63 {
+        let hidden=String::from(v)=="1";
+        let accepted=s.visibility(hidden);
+        drop(s);
+        if !hidden {wake();}
+        return u8::from(accepted);
+    }
     if kind==61 {
         s.covered=String::from(v)=="1";
         drop(s);wake();return 1;

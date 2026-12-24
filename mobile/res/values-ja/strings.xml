@@ -283,4 +283,9 @@
     <string name="cam_locked">RLVa によりカメラが固定されています。</string>
     <string name="cam_help">上下を向いて前進するとカメラだけが移動します。</string>
     <string name="opt_adaptive">自動フレームレート調整</string>
+    <string name="opt_background">バックグラウンドで接続を維持</string>
+    <string name="background_hint">アバターはオンラインのままでスクリプトも動作し、電池消費が増えます。通知から復帰やログアウトができます。</string>
+    <string name="session_channel">Monsta Lights · オンライン</string>
+    <string name="session_return">タップしてビューアに戻る</string>
+    <string name="session_failed">接続を維持できません。通知設定を確認してください。アプリを離れるとログアウトします。</string>
 </resources>

@@ -1,5 +1,7 @@
 # Aurora Viewer architecture
 
+Android 0.22.0 separates Vulkan suspension from session logout. An opt-in, non-sticky special-use foreground service monitors an established session. Java controls activity visibility through JNI commands 62 and 63. The existing worker processes events and releases movement while hidden, skips scene construction and refreshes on return. Task removal, logout or activity destruction ends the session. The service never handles login credentials.
+
 Android 0.21.2 restores the pre-0.21 scenery submission and simulator object refresh paths after an indoor visibility regression report. Smaller mesh levels for nearby objects can use any free request slot within the existing concurrency cap. Motion smoothing and adaptive pacing remain enabled.
 
 Android 0.21.1 computes conservative bounds when packing static scenery and tests them against the four side planes of the final camera each frame. Only entirely invisible batches skip submission. Streaming, avatar geometry, interaction and residency are independent of these tests.

@@ -358,6 +358,7 @@ final class MenuPanel extends LinearLayout {
     private static final int[] PROFILES={R.string.saver,R.string.balanced,R.string.high,R.string.custom};
     private int section;
     private boolean confirming;
+    void backgroundChanged(){if(page==6 && section==7)settingsPage(7);}
     private void settingsPage(int which){
         section=which;confirming=false;
         rendered=null;scroll.scrollTo(0,0);tick();
@@ -370,8 +371,15 @@ final class MenuPanel extends LinearLayout {
             toggle.setMinHeight(dp(54));toggle.setPadding(dp(14),dp(8),dp(14),dp(8));
             toggle.setBackground(box(TILE));
             toggle.setChecked(options.on(key));
-            toggle.setOnCheckedChangeListener((b,on)->options.set(key,on?1:0));
-            line(toggle);return;
+            toggle.setOnCheckedChangeListener((b,on)->{
+                if(key==Options.Key.BACKGROUND && on && !host.allowSessionNotification()){
+                    b.setChecked(false);return;
+                }
+                options.set(key,on?1:0);
+            });
+            line(toggle);
+            if(key==Options.Key.BACKGROUND)notice(R.string.background_hint);
+            return;
         }
         LinearLayout card=new LinearLayout(c);card.setOrientation(VERTICAL);card.setBackground(box(TILE));
         card.setPadding(dp(4),dp(4),dp(4),dp(3));

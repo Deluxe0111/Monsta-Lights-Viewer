@@ -1,11 +1,19 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.monstalights.preview" android:versionCode="29" android:versionName="0.21.2">
+    package="org.monstalights.preview" android:versionCode="30" android:versionName="0.22.0">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="true"/>
     <application android:label="Monsta Lights Preview" android:hasCode="true"
         android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
-        <activity android:name="org.monstalights.preview.ViewerActivity" android:exported="true"
+        <service android:name=".SessionService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled live virtual world session with ongoing simulator presence, interactive scripts and real-time chat until logout."/>
+        </service>
+        <activity android:launchMode="singleTop" android:name="org.monstalights.preview.ViewerActivity" android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|density|uiMode">
             <meta-data android:name="android.app.lib_name" android:value="monsta"/>
             <intent-filter>

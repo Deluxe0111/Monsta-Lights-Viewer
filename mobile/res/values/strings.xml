@@ -283,4 +283,9 @@
     <string name="cam_locked">RLVa has locked the camera.</string>
     <string name="cam_help">Look up or down and move forward to fly the camera. Your avatar stays put.</string>
     <string name="opt_adaptive">Adaptive frame rate</string>
+    <string name="opt_background">Stay online in background</string>
+    <string name="background_hint">Your avatar stays online and scripts remain active. Uses more battery. Allow notifications to return or log out.</string>
+    <string name="session_channel">Monsta Lights · Online</string>
+    <string name="session_return">Tap to return to the viewer</string>
+    <string name="session_failed">Background session unavailable. Check notifications. You will log out when leaving the app.</string>
 </resources>

@@ -1,10 +1,16 @@
-# Monsta Lights Android preview 0.21.2
+# Monsta Lights Android preview 0.22.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. RLVa is on by default with partial command support.
 There is no HUD renderer, terrain or whole-outfit replacement in this build.
+
+## Background sessions (0.22.0)
+
+Settings → General and storage → Stay online in background is off by default. Enable it and allow notifications. After login, wait for the online notification before switching apps. The avatar remains in-world, including active scripts and restrictions. The notification has no account or message content. Tap it to return or use Log out. Background chat is available in the existing viewer history, without individual message alerts.
+
+Test Home, short screen lock, return, movement release, an IM from a second account, a region change, notification logout, denied permission and removing the task. Verify normal logout with the switch off. Android may suspend networking, kill the process or destroy the activity. The CPU wake lock lasts at most 30 minutes per background interval. There is no automatic re-login.
 
 ## Indoor scenery regression (0.21.2)
 
@@ -472,7 +478,7 @@ The counters cover this app process, including earlier logins.
    Offscreen retention is best effort under memory pressure. Textures,
    animated avatars and attachments keep their existing budgets.
 6. Check that movement stops when the stick is released. Tap **Log out** and
-   verify the plaza returns. Moving the app to the background requests logout.
+   verify the plaza returns. Moving the app to the background requests logout by default.
    If reconnecting too quickly, wait for the previous session to close.
 
 If a login fails, report just the short L code where shown. L12–L13 are local startup errors, L14 is a region socket error after authentication, L15–L19 identify transport problems, and L20–L28 describe login service responses and redirects. L09 is an unclassified failure.

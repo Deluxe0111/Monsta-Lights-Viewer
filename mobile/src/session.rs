@@ -1,4 +1,4 @@
-//! Single foreground session. Menu snapshots stay in memory. No login response, grid error text or chat is logged.
+//! Single session independent of Vulkan surface lifetime. Menu snapshots stay in memory. No login response, grid error text or chat is logged.
 use aurora_net::{AgentControls, NetError, LoginRequest, NetClient, NetCommand, NetEvent, control};
 use glam::{Quat, Vec2, Vec3};
 use std::{collections::HashMap, sync::{LazyLock, Mutex, MutexGuard}, time::{Duration, Instant}};
@@ -8,6 +8,7 @@ pub struct State {
     pub menu:crate::menu::Menu,
     pub settings:crate::settings::Settings,
     pub covered:bool,
+    pub background:bool,
     pub phase: i32, // See status mapping in ViewerActivity.
     pub stop: bool,
     pub generation: u64,
@@ -32,6 +33,30 @@ pub fn state() -> MutexGuard<'static, State> {
 }
 
 
+impl State {
+    pub fn visibility(&mut self,hidden:bool)->bool {
+        if hidden && !matches!(self.phase,2|3) {return false}
+        self.background=hidden;
+        if hidden {self.input.0=Vec2::ZERO;self.steps.clear();}
+        true
+    }
+}
+
+#[test]
+fn hidden_session_keeps_presence_but_releases_movement(){
+    let mut s=State::default();
+    assert!(!s.visibility(true));
+    s.phase=3;
+    s.input.0=Vec2::X;
+    s.input.1=1.2;
+    assert!(s.visibility(true) && s.background && !s.stop);
+    assert_eq!(s.input.0,Vec2::ZERO);
+    assert_eq!(s.input.1,1.2);
+    assert!(s.visibility(false) && !s.background);
+    s.phase=4;
+    assert!(!s.visibility(true));
+}
+
 pub fn start(req: LoginRequest, restore:bool) {
     let mut s = state();
     if (1..=4).contains(&s.phase) { return; }
@@ -41,6 +66,7 @@ pub fn start(req: LoginRequest, restore:bool) {
     s.menu.rlv.configure(prefs);
     s.menu.speech=s.settings.speech;
     s.menu.inbox.names.mode=s.settings.names;
+    s.background=false;
     s.phase = 1;
     s.first = false;
     s.origin=None; s.steps.clear();
@@ -59,6 +85,7 @@ pub fn start(req: LoginRequest, restore:bool) {
         let mut s = state();
         s.menu=Default::default();
         s.phase = end;
+        s.background=false;
         s.scene = None;
         s.region.clear();
         s.generation += 1;
@@ -129,6 +156,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
     let mut tick = Instant::now();
     let mut frame = Instant::now();
     let mut dirty = true;
+    let mut hidden=false;
     loop {
         if let Some(deadline) = closing {
             if Instant::now() >= deadline { return result; }
@@ -139,7 +167,13 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
             net.send(NetCommand::Logout);
             closing = Some(Instant::now() + Duration::from_secs(5));
         }
-        if tick.elapsed() >= Duration::from_millis(33) && closing.is_none() {
+        let background=state().background;
+        if hidden!=background {
+            hidden=background;
+            dirty=true;
+            tick=Instant::now()-Duration::from_millis(200);
+        }
+        if tick.elapsed() >= Duration::from_millis(if hidden {150}else{33}) && closing.is_none() {
             tick = Instant::now();
             if let (Some(id),Some(_)) = (local,position) {
                 if let Some(at) = crate::world::agent_position(&world.nodes,id) { position=Some(at); }
@@ -153,7 +187,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     if let (Some(handle),Some(me))=(region,agent) {
                         m.rlv.seated=local.and_then(|k|world.nodes.get(&k)).is_some_and(|n|n.parent!=0);
                         m.ui.dispatch(&world,handle,me,&net,&m.rlv,origin);
-                        if m.ui.focus.is_some(){crate::bridge::wake();}
+                        if !hidden && m.ui.focus.is_some(){crate::bridge::wake();}
                     }
                     if m.teleport==1 && teleport.elapsed().as_secs()>60 && m.commands.is_empty() {m.teleport=2;}
                     if m.pending && fetched.elapsed().as_secs()>30 {
@@ -241,9 +275,10 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     s.steps.extend(steps.drain());
                     moved=false;
                     s.origin=Some(origin);
+                    if s.background {s.input.0=Vec2::ZERO;s.steps.clear();}
                     (s.input,s.menu.rlv.allow_first(s.first),s.menu.rlv.camera_settings(s.settings),changed,s.menu.eye.filter(|_|s.menu.detached && !s.menu.rlv.locked()))
                 };
-                if changed {crate::bridge::wake();}
+                if changed && !hidden {crate::bridge::wake();}
                 let replacement=state().menu.rlv.texture();
                 dirty |= world.images.replacement!=replacement;
                 world.images.replacement=replacement;
@@ -273,7 +308,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     last_walk=None;
                     dirty=true;
                 }
-                if dirty && frame.elapsed() >= Duration::from_millis(125) {
+                if !hidden && dirty && frame.elapsed() >= Duration::from_millis(125) {
                     let people=crate::menu::nearby(&world,local,origin);
                     let batch = world.build(&net,origin,local,input.1);
                     last_yaw = input.1;
@@ -296,7 +331,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 }
             }
         }
-        let Ok((_, event)) = net.events.recv_timeout(Duration::from_millis(8)) else { continue };
+        let Ok((_, event)) = net.events.recv_timeout(Duration::from_millis(if hidden {80}else{8})) else { continue };
         if closing.is_some() {
             if matches!(event, NetEvent::LoggedOut | NetEvent::Disconnected { .. } | NetEvent::LoginFailed { .. }) {
                 return result;

@@ -47,6 +47,7 @@ final class Options {
         SPEECH("speech",R.string.opt_speech,6,0,2,1,1,"",-1,-1),
         HOME("home",R.string.opt_home,7,0,1,1,0,"",-1,-1),
         PRIVATE_BAR("private_bar",R.string.opt_private_bar,7,0,1,1,0,"",-1,-1),
+        BACKGROUND("background",R.string.opt_background,7,0,1,1,0,"",-1,-1),
         DISK("disk",R.string.opt_disk,7,0,8,1,2,"",-1,-1);
         final String name,unit;
         final int title,section,min,max,step,initial,saver,balanced;
@@ -99,6 +100,7 @@ final class Options {
         StringBuilder data=new StringBuilder();
         SharedPreferences.Editor save=prefs.edit();
         for(Key k:Key.values()){
+            if(k==Key.BACKGROUND){save.putInt(k.name,get(k));continue;}
             if(data.length()>0)data.append(',');
             data.append(k.name).append('=').append(get(k));
             save.putInt(k.name,get(k));
