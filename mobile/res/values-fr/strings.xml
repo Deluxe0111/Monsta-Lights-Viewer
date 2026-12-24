@@ -289,4 +289,14 @@
     <string name="session_return">Touchez pour revenir</string>
     <string name="session_failed">Session en arrière-plan indisponible. Vérifiez les notifications. Quitter entraînera la déconnexion.</string>
     <string name="restore_view">Relancer la vue 3D</string>
+    <string name="report_issue">Signaler un problème</string>
+    <string name="report_notice">Les rapports GitHub sont publics. Relisez le brouillon avant envoi. Changer d’application peut vous déconnecter si le mode arrière-plan est désactivé.</string>
+    <string name="report_include">Inclure le journal récent dans le lien GitHub</string>
+    <string name="report_open">Ouvrir le brouillon GitHub</string>
+    <string name="report_full">Afficher le journal complet</string>
+    <string name="report_save">Enregistrer le journal en .txt</string>
+    <string name="report_clear">Effacer le journal local</string>
+    <string name="report_error">Impossible d’ouvrir ou d’enregistrer.</string>
+    <string name="battery_settings">Optimisation de la batterie</string>
+    <string name="battery_help">Jusqu’à 8 heures par session en arrière-plan. En cas de déconnexion, autorisez Monsta Lights à utiliser la batterie sans restriction. Cela peut augmenter la consommation.</string>
 </resources>

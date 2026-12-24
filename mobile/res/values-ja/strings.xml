@@ -289,4 +289,14 @@
     <string name="session_return">タップしてビューアに戻る</string>
     <string name="session_failed">接続を維持できません。通知設定を確認してください。アプリを離れるとログアウトします。</string>
     <string name="restore_view">3D表示を再試行</string>
+    <string name="report_issue">問題を報告</string>
+    <string name="report_notice">GitHubの報告は公開されます。送信前に下書きを確認してください。バックグラウンド接続が無効の場合、アプリを切り替えるとログアウトすることがあります。</string>
+    <string name="report_include">GitHubリンクに最近のログを含める</string>
+    <string name="report_open">GitHubで下書きを開く</string>
+    <string name="report_full">全ログを表示</string>
+    <string name="report_save">全ログを.txtで保存</string>
+    <string name="report_clear">端末のログを消去</string>
+    <string name="report_error">開くか保存することができませんでした。</string>
+    <string name="battery_settings">電池の最適化</string>
+    <string name="battery_help">バックグラウンドで最長8時間接続します。切断される場合はAndroidで電池使用を制限なしに設定してください。電池消費が増えます。</string>
 </resources>

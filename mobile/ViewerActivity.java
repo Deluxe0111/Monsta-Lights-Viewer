@@ -71,7 +71,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     boolean online(){return phase==3;}
     String statusText(){return statusLabel;}
     String summary(){return stats?statusLabel:statusLabel.split("\\n",2)[0];}
-    void leave(){reset();logout();}
+    void leave(){Report.event(this,"logout button");reset();logout();}
     private void chrome(){
         boolean split=lower!=null && online();
         label.setVisibility(split?View.GONE:View.VISIBLE);
@@ -244,7 +244,9 @@ public final class ViewerActivity extends NativeActivity implements InputManager
             if (current != null && !current.equals(last)) {
                 last = current;
                 int sep = current.indexOf(':');
+                int previousPhase=phase;
                 phase = Integer.parseInt(current.substring(0,sep));
+                if(previousPhase!=phase)Report.event(ViewerActivity.this,"state change");
                 syncSession();
                 if(!accounts.finish(phase))Toast.makeText(ViewerActivity.this,R.string.save_failed,Toast.LENGTH_LONG).show();
                 String[] states = getResources().getStringArray(R.array.states);
@@ -280,6 +282,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        Report.event(this,"activity created");
         displays=getSystemService(DisplayManager.class);
         accounts=new Accounts(this);
         preference=getPreferences(MODE_PRIVATE).getInt("screen",-2);
@@ -352,7 +355,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         label.setTextColor(Color.WHITE);
         label.setMaxLines(3);
         action = new Button(this);
-        action.setOnClickListener(v -> { reset(); if (busy()) logout(); else showForm(); });
+        action.setOnClickListener(v -> { reset(); if (busy()) leave(); else showForm(); });
         bar.addView(label,new LinearLayout.LayoutParams(0,-2,1));
         view = new Button(this);
         view.setText(R.string.first);
@@ -516,6 +519,14 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         });
     }
 
+    String exportLog;
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request==Report.SAVE){
+            if(result==RESULT_OK && data!=null)Report.save(this,data.getData(),exportLog);
+            exportLog=null;
+        }
+    }
     private boolean requested;
     boolean allowSessionNotification(){
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
@@ -535,7 +546,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     }
     private void syncSession(){
         if(!active)return;
-        boolean want=options.on(Options.Key.BACKGROUND) && (online() || (phase==2 && requested));
+        boolean want=options.on(Options.Key.BACKGROUND) && (online() || (requested && command(62,"")));
         if(requested==want)return;
         requested=want;
         Intent service=new Intent(this,SessionService.class);
@@ -578,6 +589,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
     @Override protected void onResume() {
         super.onResume();
         active=true;
+        if(SessionService.ready())requested=true;
         SessionService.background(false);
         overlay.show();
         root.requestLayout();
@@ -607,6 +619,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         overlay.hide();
         accounts.discard();
         if(isFinishing() || !requested || !options.on(Options.Key.BACKGROUND) || !SessionService.background(true)){
+            Report.event(this,isFinishing()?"finish":!options.on(Options.Key.BACKGROUND)?"background disabled":"no active service");
             dock.clear();
             logout();
             requested=false;
@@ -615,8 +628,11 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         super.onStop();
     }
     @Override protected void onDestroy() {
-        logout();
-        stopService(new Intent(this,SessionService.class));
+        Report.event(this,"activity destroyed");
+        if(isFinishing() || !SessionService.ownsSession()){
+            logout();
+            stopService(new Intent(this,SessionService.class));
+        }
         if (form != null) form.dismiss();
         if (overlay != null) overlay.dismiss();
         super.onDestroy();

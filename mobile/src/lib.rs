@@ -207,7 +207,9 @@ pub fn run(events: EventLoop<()>) -> Result<(), winit::error::EventLoopError> {
     if let Ok(mut w) = bridge::WAKE.lock() { *w = Some(events.create_proxy()); }
     let result = events.run_app(&mut Preview::default());
     if let Ok(mut w) = bridge::WAKE.lock() { *w = None; }
-    session::stop();
+    // The foreground service can outlive a reclaimed NativeActivity.
+    let hidden=session::state().background;
+    if !hidden {session::stop();}
     result
 }
 

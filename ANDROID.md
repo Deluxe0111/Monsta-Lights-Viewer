@@ -1,10 +1,18 @@
-# Monsta Lights Android preview 0.22.1
+# Monsta Lights Android preview 0.23.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. RLVa is on by default with partial command support.
 There is no HUD renderer, terrain or whole-outfit replacement in this build.
+
+## Background timeout and issue reports (0.23.0)
+
+Stay online in background remains opt-in. Each continuous hidden interval ends after eight hours of elapsed time. A return resets the next interval. The service holds a partial CPU wake lock for at most the remaining time. This costs battery. Android sleep policies, task removal, process death, network loss and simulator disconnects may end it sooner. No automatic credential replay. Check Settings → General and storage → Battery optimisation if connections drop during sleep.
+
+Menu → Report issue works offline. The local log holds at most 6,000 characters. Times are seconds since boot. Phase 3 means online, 4 logging out and 11 disconnected. eventAge measures seconds since a viewer network event, not necessarily a simulator packet. lost is the network library loss flag. The log contains no message bodies, account names, locations, device IDs or raw errors. GitHub is public. By default only version and API level enter the draft. Opting in puts recent events in the URL, which may remain in browser history. Save a reviewed full text file separately to attach it manually. The tester submits the issue.
+
+Test Home and lock for 2, 10 and 60 minutes, return, then try a continuous eight-hour run. Compare service and network events. Check manual logout, task removal, notification logout, report drafts with and without diagnostics, log deletion and export.
 
 ## Returning from another app (0.22.1)
 
@@ -14,7 +22,7 @@ With background sessions enabled, test quick app switching, a longer switch and 
 
 Settings → General and storage → Stay online in background is off by default. Enable it and allow notifications. After login, wait for the online notification before switching apps. The avatar remains in-world, including active scripts and restrictions. The notification has no account or message content. Tap it to return or use Log out. Background chat is available in the existing viewer history, without individual message alerts.
 
-Test Home, short screen lock, return, movement release, an IM from a second account, a region change, notification logout, denied permission and removing the task. Verify normal logout with the switch off. Android may suspend networking, kill the process or destroy the activity. The CPU wake lock lasts at most 30 minutes per background interval. There is no automatic re-login.
+Test Home, short screen lock, return, movement release, an IM from a second account, a region change, notification logout, denied permission and removing the task. Verify normal logout with the switch off. Android may suspend networking, kill the process or reclaim the activity. The service now retains the session across activity loss where the process survives. There is no automatic re-login.
 
 ## Indoor scenery regression (0.21.2)
 

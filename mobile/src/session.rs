@@ -9,6 +9,8 @@ pub struct State {
     pub settings:crate::settings::Settings,
     pub covered:bool,
     pub background:bool,
+    pub last_event:Option<Instant>,
+    pub circuit_lost:bool,
     pub phase: i32, // See status mapping in ViewerActivity.
     pub stop: bool,
     pub generation: u64,
@@ -67,6 +69,8 @@ pub fn start(req: LoginRequest, restore:bool) {
     s.menu.speech=s.settings.speech;
     s.menu.inbox.names.mode=s.settings.names;
     s.background=false;
+    s.last_event=None;
+    s.circuit_lost=false;
     s.phase = 1;
     s.first = false;
     s.origin=None; s.steps.clear();
@@ -157,6 +161,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
     let mut frame = Instant::now();
     let mut dirty = true;
     let mut hidden=false;
+    let mut last_event=None;
     loop {
         if let Some(deadline) = closing {
             if Instant::now() >= deadline { return result; }
@@ -181,6 +186,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
             if let Some(origin) = position {
                 let (commands,fetch)={
                     let mut s=state();
+                    s.last_event=last_event;
                     let m=&mut s.menu;
                     m.bag.expire();
                     if last_profile.elapsed().as_millis()>=400 {m.expire_relay();}
@@ -332,6 +338,9 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
             }
         }
         let Ok((_, event)) = net.events.recv_timeout(Duration::from_millis(if hidden {80}else{8})) else { continue };
+        if !matches!(&event,NetEvent::Disconnected{..} | NetEvent::LoggedOut) {
+            last_event=Some(Instant::now());
+        }
         if closing.is_some() {
             if matches!(event, NetEvent::LoggedOut | NetEvent::Disconnected { .. } | NetEvent::LoginFailed { .. }) {
                 return result;
@@ -597,7 +606,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 dirty = true;
             }
             NetEvent::LoggedOut => return 0,
-            NetEvent::Disconnected { .. } => return 11,
+            NetEvent::Disconnected { lost,.. } => {state().circuit_lost=lost;return 11},
             _ => {}
         }
     }

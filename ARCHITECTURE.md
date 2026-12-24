@@ -1,5 +1,7 @@
 # Aurora Viewer architecture
 
+Android 0.23.0 gives the live foreground service ownership during hidden intervals. Elapsed realtime bounds each interval to eight hours. The activity and renderer may be destroyed without requesting logout during that interval. Local bounded event diagnostics use fixed markers and numeric JNI state. Report issue opens a public GitHub draft with optional reviewed context and no embedded credentials.
+
 Android 0.22.1 tracks frame presentation across activity and surface transitions. Each return requests a fresh frame. Vulkan configuration waits for nonzero dimensions. A missing depth target is no longer counted as a frame. A recovery request can replace the renderer and replay the latest scene without restarting the network worker.
 
 Android 0.22.0 separates Vulkan suspension from session logout. An opt-in, non-sticky special-use foreground service monitors an established session. Java controls activity visibility through JNI commands 62 and 63. The existing worker processes events and releases movement while hidden, skips scene construction and refreshes on return. Task removal, logout or activity destruction ends the session. The service never handles login credentials.

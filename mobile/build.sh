@@ -15,9 +15,10 @@ jar="$ANDROID_HOME/platforms/android-35/android.jar"
 mkdir -p out/{gen,classes,dex}
 "$tools/aapt2" compile --dir res -o out/resources.zip
 "$tools/aapt2" link -I "$jar" --manifest AndroidManifest.xml --java out/gen -o out/raw.apk out/resources.zip
-javac -encoding UTF-8 --release 8 -classpath "$jar" -d out/classes ViewerActivity.java SessionService.java Accounts.java LoginRecord.java WorldOverlay.java MenuPanel.java ChatDock.java Options.java out/gen/org/monstalights/preview/R.java
-javac -encoding UTF-8 --release 8 -classpath out/classes -d out/tests tests/LoginRecordTest.java
+javac -encoding UTF-8 --release 8 -classpath "$jar" -d out/classes ViewerActivity.java SessionService.java BackgroundPolicy.java Report.java Accounts.java LoginRecord.java WorldOverlay.java MenuPanel.java ChatDock.java Options.java out/gen/org/monstalights/preview/R.java
+javac -encoding UTF-8 --release 8 -classpath out/classes -d out/tests tests/LoginRecordTest.java tests/BackgroundPolicyTest.java
 java -classpath out/classes:out/tests org.monstalights.preview.LoginRecordTest
+java -classpath out/classes:out/tests org.monstalights.preview.BackgroundPolicyTest
 "$tools/d8" --min-api 28 --lib "$jar" --output out/dex out/classes/org/monstalights/preview/*.class
 (cd out/dex && zip -q -0 ../raw.apk classes.dex)
 cargo test --lib

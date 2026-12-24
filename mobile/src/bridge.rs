@@ -139,7 +139,11 @@ pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_connect(
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_monstalights_preview_ViewerActivity_panel(env:JNIEnv,_:JClass,page:i32)->jstring {
     let s=session::state();
-    let data=if page==15 && s.phase==3 {s.menu.rlv.overlay_data()} else if page==7 {crate::disk::stats()} else if s.phase==3 && page>=300 {s.menu.ui.panel(page,&s)} else if s.phase==3 {s.menu.snapshot(page)} else {String::new()};
+    let data=if page==490 {
+        // Numeric diagnostics only. Never expose raw simulator reasons.
+        format!("phase={} eventAge={} lost={}",s.phase,
+            s.last_event.map_or(-1,|t|t.elapsed().as_secs() as i64),u8::from(s.circuit_lost))
+    } else if page==15 && s.phase==3 {s.menu.rlv.overlay_data()} else if page==7 {crate::disk::stats()} else if s.phase==3 && page>=300 {s.menu.ui.panel(page,&s)} else if s.phase==3 {s.menu.snapshot(page)} else {String::new()};
     drop(s);
     env.new_string(data).map(|v|v.into_raw()).unwrap_or(std::ptr::null_mut())
 }

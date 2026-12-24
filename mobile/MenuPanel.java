@@ -13,8 +13,8 @@ import java.util.Locale;
 final class MenuPanel extends LinearLayout {
     private static final int INK=0xfff5f5ff, MUTED=0xffb1b8d3, TILE=0xff20253d, ACCENT=0xff81e4ce;
     private static final int[] TITLES={R.string.grid_title,R.string.people,R.string.near_chat,
-        R.string.landmarks,R.string.camera,R.string.region,R.string.settings,R.string.ims,R.string.ims,R.string.act_requests,R.string.act_move,R.string.bag_title,R.string.rlv_title};
-    private static final int[] TINT={0,0xff86e2d1,0xff9abfff,0xffffb991,0xffc5afff,0xff9edaf4,0xffef9fc9,0xff89f0d6,0,0xffffbc89,0xff95bbff,0xffffd176,0xffeba5cd};
+        R.string.landmarks,R.string.camera,R.string.region,R.string.settings,R.string.ims,R.string.ims,R.string.act_requests,R.string.act_move,R.string.bag_title,R.string.rlv_title,R.string.report_issue};
+    private static final int[] TINT={0,0xff86e2d1,0xff9abfff,0xffffb991,0xffc5afff,0xff9edaf4,0xffef9fc9,0xff89f0d6,0,0xffffbc89,0xff95bbff,0xffffd176,0xffeba5cd,0xffffbe93};
     private final ViewerActivity host;
     private final boolean second;
     private final Context c;
@@ -125,7 +125,7 @@ final class MenuPanel extends LinearLayout {
         if(n==9)badge=name;
         name.setTypeface(Typeface.DEFAULT_BOLD);card.addView(name);
         card.setContentDescription(str(TITLES[n]));
-        interactive(card,v->open(n));
+        interactive(card,v->{if(n==13)Report.show(host);else open(n);});
         LayoutParams lp=new LayoutParams(0,-1,1);lp.setMargins(dp(4),dp(4),dp(4),dp(4));
         parent.addView(card,lp);
     }
@@ -135,7 +135,7 @@ final class MenuPanel extends LinearLayout {
     private void grid() {
         content.removeAllViews();
         columns=gridColumns(getWidth());
-        int[] pages={1,2,11,3,4,5,6,7,9,10,12};
+        int[] pages={1,2,11,3,4,5,6,7,9,10,12,13};
         for(int k=0;k<pages.length;k+=columns) {
             LinearLayout r=row();
             for(int j=0;j<columns;j++){
@@ -502,6 +502,8 @@ final class MenuPanel extends LinearLayout {
                 refreshRlv();line(rlvStats);
             }
             if(section==7){
+                line(button(R.string.battery_settings,v->Report.battery(host)));
+                notice(R.string.battery_help);
                 diskStats=label("",15,ACCENT);
                 refreshDisk();line(diskStats);
                 notice(R.string.disk_note);
@@ -757,6 +759,8 @@ final class MenuPanel extends LinearLayout {
             c.scale(getWidth()/36f,getHeight()/36f);
             Path p=new Path();
             switch(kind){
+                case 13:
+                    c.drawCircle(18,18,14,pen);c.drawLine(18,9,18,20,pen);c.drawCircle(18,26,1,pen);break;
                 case 12:
                     c.drawRoundRect(6,15,30,32,4,4,pen);c.drawArc(11,4,25,26,180,180,false,pen);
                     c.drawLine(18,21,18,26,pen);break;

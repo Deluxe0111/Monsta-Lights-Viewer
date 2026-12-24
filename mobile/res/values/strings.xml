@@ -289,4 +289,14 @@
     <string name="session_return">Tap to return to the viewer</string>
     <string name="session_failed">Background session unavailable. Check notifications. You will log out when leaving the app.</string>
     <string name="restore_view">Retry 3D view</string>
+    <string name="report_issue">Report issue</string>
+    <string name="report_notice">GitHub issues are public. Review the draft in your browser before submitting. Opening another app may log you out if background sessions are off.</string>
+    <string name="report_include">Include the recent log in the GitHub link</string>
+    <string name="report_open">Open GitHub draft</string>
+    <string name="report_full">Show full local log</string>
+    <string name="report_save">Save full log as .txt</string>
+    <string name="report_clear">Clear local log</string>
+    <string name="report_error">Could not open or save. Try another app.</string>
+    <string name="battery_settings">Battery optimisation</string>
+    <string name="battery_help">Up to 8 hours per background session. For disconnects, allow unrestricted battery use for Monsta Lights in Android. This can increase battery drain.</string>
 </resources>
