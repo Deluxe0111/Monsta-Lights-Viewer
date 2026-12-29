@@ -8,7 +8,8 @@ There is no HUD renderer, terrain or whole-outfit replacement in this build.
 
 ## Inventory, Outfits and movement (0.25.0)
 
-- Inventory starts at My inventory. Filter the open folder or sort its items.
+- Inventory starts at My inventory. Tap a disclosure arrow to expand a branch
+  in place, or the folder name to focus it. Filter or sort visible items.
   Search checks folder names and open items first. Search all inventory folders
   explicitly scans ordinary folders in batches of 12, up to 2,500 matching items.
   Back or changing folders stops the scan. No inventory index is saved to disk.

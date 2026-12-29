@@ -136,7 +136,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         attachScreen(true);
     }
     private void detach(){
-        if(menu!=null)menu.saveDraft();
+        if(menu!=null){menu.saveDraft();command(83,"");}
         reset();
         if(lower!=null){
             Presentation old=lower;

@@ -340,4 +340,6 @@
     <string name="star">Ajouter aux favoris</string>
     <string name="unstar">Retirer des favoris</string>
     <string name="unlink_item">Retirer de la tenue enregistrée uniquement</string>
+    <string name="expand">Développer</string>
+    <string name="collapse">Réduire</string>
 </resources>

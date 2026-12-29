@@ -340,4 +340,6 @@
     <string name="star">Add favourite</string>
     <string name="unstar">Remove favourite</string>
     <string name="unlink_item">Remove from saved outfit only</string>
+    <string name="expand">Expand</string>
+    <string name="collapse">Collapse</string>
 </resources>

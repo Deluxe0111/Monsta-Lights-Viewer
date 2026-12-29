@@ -46,8 +46,12 @@ final class MenuPanel extends LinearLayout {
         title.setSingleLine();
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         header.addView(title,new LayoutParams(0,-2,1));
-        home=button(R.string.act_home,v->new android.app.AlertDialog.Builder(c).setMessage(R.string.act_home)
-            .setPositiveButton(R.string.act_confirm,(d,w)->submit(41,"")).setNegativeButton(android.R.string.cancel,null).show());
+        home=button(R.string.act_home,v->{
+            if(homeArmed){resetHome();submit(41,"");return;}
+            homeArmed=true;
+            ((TextView)v).setTextSize(13);((TextView)v).setText(R.string.act_home);
+            v.postDelayed(this::resetHome,4000);
+        });
         home.setText("⌂");home.setTextSize(23);home.setContentDescription(str(R.string.act_home));
         header.addView(home);
         if(!second && !host.screens().isEmpty())
@@ -77,6 +81,8 @@ final class MenuPanel extends LinearLayout {
     }
 
     void displaysChanged(){if(page==6 && section==5 && !confirming){rendered=null;tick();}}
+    private boolean homeArmed;
+    private void resetHome(){homeArmed=false;home.setText("⌂");home.setTextSize(23);}
     private void live(){
         home.setVisibility(page==0 && host.online()?VISIBLE:GONE);
         liveBar.setVisibility(second && host.online() && page==0?VISIBLE:GONE);
@@ -198,6 +204,7 @@ final class MenuPanel extends LinearLayout {
             }
             removeView(footer);footer=null;compose=null;
         }
+        resetHome();
         section=0;confirming=false;back.setText(R.string.back_menu);
         badge=null;directory=0;page=next;rendered=null;online=host.online();selected=null;selectedName=null;
         live();
@@ -613,11 +620,24 @@ final class MenuPanel extends LinearLayout {
         field.setSingleLine(true);field.setText(initial);field.selectAll();field.setSaveEnabled(false);
         field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(63)});
         field.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        new android.app.AlertDialog.Builder(c).setTitle(caption).setView(field)
-            .setNegativeButton(android.R.string.cancel,null)
-            .setPositiveButton(android.R.string.ok,(d,w)->{
-                String s=field.getText().toString().trim();if(!s.isEmpty())submit(kind,s);
-            }).show();
+        field.setHint(caption);field.setTextColor(INK);field.setHintTextColor(MUTED);
+        field.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        LinearLayout edit=row();edit.setBackground(box(TILE));
+        edit.addView(field,new LayoutParams(0,-2,1));
+        TextView ok=button(android.R.string.ok,v->{
+            String s=field.getText().toString().trim();
+            if(s.isEmpty())return;
+            c.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(field.getWindowToken(),0);
+            submit(kind,s);
+        });
+        edit.addView(ok);
+        edit.addView(button(android.R.string.cancel,v->{
+            c.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(field.getWindowToken(),0);
+            content.removeView(edit);
+        }));
+        field.setOnEditorActionListener((v,a,event)->{if(a!=EditorInfo.IME_ACTION_DONE)return false;ok.performClick();return true;});
+        content.addView(edit,0);scroll.scrollTo(0,0);field.requestFocus();
+        field.post(()->c.getSystemService(InputMethodManager.class).showSoftInput(field,0));
     }
     private TextView choice(int title,int[] labels,int[] values,int current,int cmd,String prefix){
         TextView t=button(title,v->{
@@ -687,7 +707,7 @@ final class MenuPanel extends LinearLayout {
                 R.string.bag_object,R.string.bag_clothes,R.string.bag_body,R.string.bag_link,R.string.bag_texture,
                 R.string.bag_landmark,R.string.bag_note,R.string.bag_sound,R.string.bag_gesture,R.string.bag_animation,R.string.bag_script},
                 new int[]{-1,-2,-3,6,5,13,24,0,3,7,1,21,20,10},filter,70,""));
-            tools.addView(choice(R.string.sort_name,new int[]{R.string.sort_name,R.string.newest,R.string.by_type,R.string.worn_first},
+            if(!gallery)tools.addView(choice(R.string.sort_name,new int[]{R.string.sort_name,R.string.newest,R.string.by_type,R.string.worn_first},
                 new int[]{0,1,2,3},sort,71,""));
             if(gallery || mode==3)tools.addView(button(R.string.save_as,v->prompt(R.string.save_as,75,"")));
             if(mode==2)tools.addView(button(R.string.rename_outfit,v->prompt(R.string.rename_outfit,79,path.substring(path.lastIndexOf('›')+1).trim())));
@@ -704,7 +724,7 @@ final class MenuPanel extends LinearLayout {
                 if(h[13].equals("0"))line(button(R.string.find_all,v->submit(82,"")));
                 else if(!h[12].equals("0"))line(label(str(R.string.scanning)+" "+h[12],13,MUTED));
             }
-            if(mode==2 && status!=1 && status!=3){
+            if(mode==2 && (status==0 || status==4) && h[4].isEmpty() && filter==-1){
                 if(!h[11].isEmpty()){
                     line(label(h[11],15,INK));line(actionButton(R.string.add_here,78,folder,true));
                 }
@@ -758,6 +778,17 @@ final class MenuPanel extends LinearLayout {
             }else{
                 boolean dir=f[0].equals("0");
                 LinearLayout card=row();card.setMinimumHeight(dp(44));
+                if(!outfits && h[4].isEmpty() && mode==0){
+                    int depth=Integer.parseInt(f[7]);
+                    card.setPadding(dp(Math.min(6,depth)*13),0,0,0);
+                    if(dir){
+                        TextView arrow=label(action==4?"▾":"▸",19,ACCENT);
+                        arrow.setGravity(Gravity.CENTER);
+                        arrow.setContentDescription((action==4?str(R.string.collapse):str(R.string.expand))+" "+name);
+                        arrow.setOnClickListener(v->submit(86,id));
+                        card.addView(arrow,new LayoutParams(dp(44),dp(44)));
+                    }
+                }
                 if(pic)preview(card,id,40);
                 else if(dir)card.addView(new Glyph(c,11),new LayoutParams(dp(25),dp(25)));
                 String prefix=(action&2)!=0?"★  ":"";

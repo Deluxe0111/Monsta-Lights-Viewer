@@ -43,10 +43,13 @@ pub struct Bag {
     source:Uuid, point:u8, picked:Option<InvItem>,
     current_links:Vec<OutfitLink>,
     saving:Option<(Uuid,Instant)>, wear:Option<Wear>,
+    expanded:HashSet<Uuid>, children:HashMap<Uuid,InvItem>,
+    metadata:HashMap<Uuid,(Uuid,bool)>,
     tree:u64, scan:Vec<Uuid>, waiting:HashSet<Uuid>, hits:HashMap<Uuid,InvItem>,
     scanning:Option<Instant>, searched:bool,
     pub previews:HashMap<Uuid,Vec<u8>>,
     pub visible:HashMap<Uuid,Uuid>,
+    active:bool,
     pub panel:String,
 }
 
@@ -76,7 +79,7 @@ impl Bag {
     fn action(&self,i:&InvItem)->u8{
         if i.owner!=self.owner || i.group_owned || i.id.is_nil() || !self.safe_parent(i.parent){return 0}
         if i.asset_type==3 && !i.asset_id.is_nil(){return 57}
-        if self.version.is_none() || self.saving.is_some() || self.editing.is_some() || self.loading.is_some(){return 0}
+        if self.version.is_none() || self.status==2 || self.saving.is_some() || self.editing.is_some() || self.loading.is_some(){return 0}
         if i.asset_type==13 && !self.links.contains_key(&i.id){return 85}
         if i.asset_type!=5 && !(i.asset_type==6 && i.flags&0x200000==0){return 0}
         if self.links.contains_key(&i.id){56}else{55}
@@ -97,7 +100,7 @@ impl Bag {
     }
     fn accepts(&self,i:&InvItem)->bool{
         let target=if i.asset_type==24{i.asset_id}else{i.id};
-        let ty=if i.asset_type==24{match i.inv_type {17=>6,18=>5,t=>t}}else{i.asset_type};
+        let ty=if i.asset_type==24{match i.inv_type {17=>6,18=>5,19=>20,20=>21,t=>t}}else{i.asset_type};
         match self.filter{
             -1=>true,-2=>self.links.contains_key(&target),-3=>i.favorite,
             24=>matches!(i.asset_type,24|25),
@@ -109,6 +112,8 @@ impl Bag {
         let saved=self.outfit(self.current);
         let mut rows=Vec::new();
         let searching=!self.query.is_empty();
+        let tree=!self.wardrobe && !searching && self.current!=self.cof && !saved;
+        let mut levels=HashMap::new();
         if let Some(i)=&self.selected {
             let info=format!("{}\t{}\t{}\t{}\t{}\t{}",clean(&i.desc),self.path(i.parent),i.created_at,
                 u8::from(i.favorite),u8::from(self.source!=i.id && saved),u8::from(i.owner==self.owner && !i.group_owned && self.safe_parent(i.parent)));
@@ -118,12 +123,12 @@ impl Bag {
                 if f.id==self.root || (searching && !f.name.to_lowercase().contains(&self.query)){continue}
                 if if gallery {self.outfit(f.id) || (f.parent==self.outfits && f.type_default!=47)}
                     else if searching {!self.wardrobe && self.filter == -1}
-                    else {f.parent==self.current}{
+                    else {f.parent==self.current || (tree && self.expanded.contains(&f.parent))}{
                     rows.push((0,clean(&f.name),f.id,f.type_default,0,String::new(),0,f.thumbnail));
                 }
             }
             if !gallery {
-                for i in self.items.values().chain(self.hits.values()){
+                for i in self.items.values().chain(self.hits.values()).chain(self.children.values().filter(|_|tree)){
                     if self.accepts(i) && (!searching || i.name.to_lowercase().contains(&self.query) || i.desc.to_lowercase().contains(&self.query)){
                         let target=if i.asset_type==24{i.asset_id}else{i.id};
                         let flags=u8::from(self.links.contains_key(&target)) | (u8::from(i.favorite)<<1);
@@ -134,6 +139,24 @@ impl Bag {
             rows.sort_by_cached_key(|(k,n,id,ty,flags,_,date,_)|(*k,match self.sort{
                 1=>date.saturating_neg(),2=>i64::from(*ty),3=>-i64::from(flags&1),_=>0
             },n.to_lowercase(),*id));
+            if tree {
+                // Sort siblings first, then walk only the branches opened on screen.
+                let mut branches=HashMap::<Uuid,Vec<_>>::new();
+                for row in rows.drain(..){
+                    let parent=if row.0==0 {self.folders[&row.2].parent}
+                        else {self.children.get(&row.2).map_or(self.current,|i|i.parent)};
+                    branches.entry(parent).or_default().push(row);
+                }
+                let mut stack:Vec<_>=branches.remove(&self.current).unwrap_or_default().into_iter().rev().map(|r|(r,0usize)).collect();
+                while let Some((mut row,level))=stack.pop(){
+                    levels.insert(row.2,level);
+                    if row.0==0 && self.expanded.contains(&row.2){
+                        row.4=4;
+                        stack.extend(branches.remove(&row.2).unwrap_or_default().into_iter().rev().map(|r|(r,level+1)));
+                    }
+                    rows.push(row);
+                }
+            }
         }
         let start=if self.selected.is_some(){0}else{
             self.offset=self.offset.min(rows.len().saturating_sub(1)/PAGE*PAGE);
@@ -143,7 +166,7 @@ impl Bag {
         let mode=if gallery{1}else if saved{2}else if self.current==self.cof{3}else{0};
         let parent=if self.wardrobe{self.outfits}else{self.root};
         let pic=self.folders.get(&self.current).map(|f|f.thumbnail).unwrap_or_default();
-        self.visible.clear();
+        let old_visible=std::mem::take(&mut self.visible);
         if !pic.is_nil(){self.visible.insert(self.current,pic);}
         let mut panel=format!("{state}\t{}\t{}\t{}\t{}\t{}\t{mode}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             self.path(self.current),self.offset,rows.len(),self.query,u8::from(self.current!=parent),self.current,
@@ -151,9 +174,11 @@ impl Bag {
             self.scan.len()+self.waiting.len(),u8::from(self.searched),u8::from(self.wardrobe));
         for (k,n,id,ty,action,desc,_,thumb) in rows.into_iter().skip(start).take(PAGE){
             if !thumb.is_nil(){self.visible.insert(id,thumb);}
-            panel.push_str(&format!("\n{k}\t{id}\t{ty}\t{action}\t{n}\t{}\t{desc}",u8::from(!thumb.is_nil())));
+            let depth=levels.get(&id).copied().unwrap_or_default();
+            panel.push_str(&format!("\n{k}\t{id}\t{ty}\t{action}\t{n}\t{}\t{desc}\t{depth}",u8::from(!thumb.is_nil())));
         }
-        self.previews.retain(|id,_|self.visible.contains_key(id));
+        if !self.active{self.visible.clear();}
+        self.previews.retain(|id,_|self.visible.contains_key(id) && self.visible.get(id)==old_visible.get(id));
         self.panel=panel;
     }
     fn stop_scan(&mut self){
@@ -169,7 +194,9 @@ impl Bag {
     }
     fn open(&mut self,id:Uuid,q:&mut VecDeque<NetCommand>)->bool{
         if id.is_nil() || (id!=self.root && !self.folders.contains_key(&id)){return false}
+        self.active=true;
         self.stop_scan();
+        self.expanded.clear();self.children.clear();self.metadata.clear();
         self.current=id;
         self.filter=-1;
         self.tree=self.tree.wrapping_add(1);
@@ -199,6 +226,16 @@ impl Bag {
                 }
             }
         }
+        if self.expanded.contains(&f.folder_id) {
+            self.children.retain(|_,i|i.parent!=f.folder_id);
+            for child in &f.folders {
+                if child.parent==f.folder_id{self.folders.insert(child.id,child.clone());}
+            }
+            for i in f.items.iter().filter(|i|i.parent==f.folder_id && !i.id.is_nil()){
+                self.children.insert(i.id,i.clone());
+            }
+            self.paint();
+        }
         if f.folder_id==self.cof {
             if self.version.is_some_and(|v|v>f.version){return}
             self.version=Some(f.version);
@@ -220,6 +257,9 @@ impl Bag {
                 }
             }
             self.items=f.items.iter().filter(|i|i.parent==self.current && !i.id.is_nil()).map(|i|(i.id,i.clone())).collect();
+            for (id,i) in &mut self.items{
+                if let Some(&(pic,fav))=self.metadata.get(id){i.thumbnail=pic;i.favorite=fav;}
+            }
         }
         if f.folder_id==self.current || f.folder_id==self.cof{self.paint()}
     }
@@ -239,9 +279,9 @@ impl Bag {
         }
     }
     pub fn command(&mut self,k:i32,value:&str,r:&Rlva,q:&mut VecDeque<NetCommand>)->bool{
-        if k==83 {self.tree=self.tree.wrapping_add(1);self.stop_scan();self.visible.clear();self.previews.clear();self.picked=None;return true}
+        if k==83 {self.active=false;self.tree=self.tree.wrapping_add(1);self.stop_scan();self.visible.clear();self.previews.clear();self.picked=None;return true}
         if r.has("showinv") || self.owner.is_nil(){return false}
-        if (self.saving.is_some() || self.editing.is_some()) && k!=52{return false}
+        if self.saving.is_some() || self.editing.is_some(){return false}
         let id=Uuid::parse_str(value).unwrap_or_default();
         match k {
             50=>return self.open(self.current,q),
@@ -257,7 +297,8 @@ impl Bag {
                 }else{return false}
             }
             53=>{
-                let Some(i)=self.items.get(&id).or_else(||self.hits.get(&id)) else{return false};
+                let Some(i)=self.items.get(&id).or_else(||self.hits.get(&id)).or_else(||self.children.get(&id)) else{return false};
+                self.resolving=None;self.loading=None;
                 self.source=id;
                 if i.asset_type==25{return self.open(i.asset_id,q)}
                 if i.asset_type==24 && !i.asset_id.is_nil(){
@@ -326,6 +367,21 @@ impl Bag {
                 let Some(i)=self.selected.as_ref().filter(|i|i.id==id) else{return false};
                 self.wardrobe=false;
                 return self.open(i.parent,q)
+            }
+            86=>{
+                if self.wardrobe || !self.query.is_empty() || self.current==id || !self.folders.contains_key(&id){return false}
+                if !self.expanded.remove(&id){
+                    if self.expanded.len()>=32{return false}
+                    self.expanded.insert(id);
+                    q.push_back(NetCommand::FetchInventory{folders:vec![id],owner:self.owner,library:false});
+                }else{
+                    let mut stack=vec![id];
+                    while let Some(parent)=stack.pop(){
+                        self.children.retain(|_,i|i.parent!=parent);
+                        let nested:Vec<_>=self.expanded.iter().copied().filter(|i|self.folders.get(i).is_some_and(|f|f.parent==parent)).collect();
+                        for child in nested{self.expanded.remove(&child);stack.push(child);}
+                    }
+                }
             }
             85=>{
                 let Some(i)=self.selected.as_ref().filter(|i|i.id==id && self.action(i)==85) else{return false};
@@ -483,6 +539,7 @@ impl Bag {
                         }
                     }
                     for item in &f.items{
+                        self.metadata.insert(item.id,(item.thumbnail,item.favorite));
                         if let Some(old)=self.items.get_mut(&item.id){
                             old.thumbnail=item.thumbnail;old.favorite=item.favorite;
                         }
@@ -508,6 +565,7 @@ impl Bag {
                 }
             }
             NetEvent::InventoryFetchFailed{folders}=>{
+                for id in folders {if self.expanded.remove(id){self.status=2;self.paint();}}
                 if folders.iter().any(|id|self.waiting.contains(id)){
                     self.stop_scan();self.status=2;self.paint();
                 }
@@ -530,6 +588,8 @@ impl Bag {
                 if let Ok(i)=result && i.id==*item && i.owner==self.owner{
                     if self.selected.as_ref().is_some_and(|a|a.id==i.id){self.selected=Some(i.clone());}
                     if let Some(row)=self.items.get_mut(item){row.favorite=i.favorite;}
+                    self.metadata.insert(*item,(i.thumbnail,i.favorite));
+                    if let Some(row)=self.children.get_mut(item){row.favorite=i.favorite;}
                     if let Some(row)=self.hits.get_mut(item){row.favorite=i.favorite;}
                     self.status=4;
                 }
@@ -553,7 +613,8 @@ impl Bag {
                 if wear.is_some(){self.version=None;}
                 let mut ok=false;
                 if let Ok(list)=result {
-                    for f in list.iter().filter(|f|f.owner_id==self.owner){
+                    for f in list {
+                        if f.owner_id!=self.owner{continue}
                         for cat in &f.folders { self.folders.insert(cat.id,cat.clone()); }
                         self.snapshot(f);
                     }
@@ -675,6 +736,23 @@ mod tests{
     }
 
     #[test]
+    fn branches_stay_in_order_and_collapse_releases_items(){
+        let mut b=setup();
+        b.selected=None;
+        let mut q=VecDeque::new();
+        let r=Rlva::default();
+        b.folders.insert(id(6),InvFolder{id:id(6),parent:id(2),name:"Accessories".into(),..Default::default()});
+        assert!(b.command(86,&id(6).to_string(),&r,&mut q));
+        b.snapshot(&FolderContents{owner_id:id(1),folder_id:id(6),version:2,folders:vec![],
+            items:vec![InvItem{id:id(8),owner:id(1),parent:id(6),asset_type:6,name:"Wraps".into(),..Default::default()}]});
+        assert!(b.panel.contains("Wraps\t0\t\t1"));
+        assert!(b.command(70,"5",&r,&mut q));
+        assert!(!b.panel.contains("Wraps"));
+        assert!(b.command(86,&id(6).to_string(),&r,&mut q));
+        assert!(b.children.is_empty());
+    }
+
+    #[test]
     fn outfit_unlink_only_removes_the_saved_link(){
         let mut b=setup();let mut q=VecDeque::new();
         b.outfits=id(7);
@@ -698,7 +776,7 @@ mod tests{
         let f=FolderContents{owner_id:id(1),folder_id:id(3),version:10,folders:vec![],
             items:vec![InvItem{id:id(5),parent:id(3),asset_id:id(4),asset_type:24,..Default::default()}]};
         b.event(&NetEvent::InventoryEdited{request,result:Ok(aurora_net::inventory::operations::Reply{
-            contents:vec![f],..Default::default()})},&r,&mut q);
+            contents:vec![f],folders:vec![],moves_queued:false,refresh:vec![],copies:vec![],removed:vec![],created:HashMap::new()})},&r,&mut q);
         assert!(matches!(q.pop_front(),Some(NetCommand::RezAttachments(v)) if v[0].point==6 && v[0].add));
     }
 
