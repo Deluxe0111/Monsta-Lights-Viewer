@@ -128,10 +128,10 @@ impl Settings {
                 "fps" if (0..=6).contains(&n)=>{out.fps=n;1<<23}
                 "shoulder" if (-100..=100).contains(&n)=>{out.shoulder=n;1<<24}
                 "run" if (0..=1).contains(&n)=>{out.run=n;1<<25}
-                "bind_x" if (0..=14).contains(&n)=>{out.bind_x=n;1<<26}
-                "bind_y" if (0..=14).contains(&n)=>{out.bind_y=n;1<<27}
-                "bind_l1" if (0..=14).contains(&n)=>{out.bind_l1=n;1<<28}
-                "bind_r1" if (0..=14).contains(&n)=>{out.bind_r1=n;1<<29}
+                "bind_x" if (0..=18).contains(&n)=>{out.bind_x=n;1<<26}
+                "bind_y" if (0..=18).contains(&n)=>{out.bind_y=n;1<<27}
+                "bind_l1" if (0..=18).contains(&n)=>{out.bind_l1=n;1<<28}
+                "bind_r1" if (0..=18).contains(&n)=>{out.bind_r1=n;1<<29}
                 "speech" if (0..=2).contains(&n)=>{out.speech=n;1<<30}
                 "home" if (0..=1).contains(&n)=>{out.home=n;1<<31}
                 "private_bar" if (0..=1).contains(&n)=>{out.private_bar=n;1<<32}
@@ -169,7 +169,7 @@ fn preferences_require_one_complete_valid_snapshot() {
     assert!(Settings::parse(&defaults.replace("lighting=0","lighting=2")).is_none());
     assert_eq!(Settings::parse(&defaults.replace("detail_maps=0","detail_maps=1")).unwrap().detail_maps,1);
     assert!(Settings::parse(&defaults.replace("disk=2","disk=9")).is_none());
-    assert!(Settings::parse(&defaults.replace("bind_x=1","bind_x=15")).is_none());
+    assert!(Settings::parse(&defaults.replace("bind_x=1","bind_x=19")).is_none());
     assert!(Settings::parse(&defaults.replace("fps=4","fps=-1")).is_none());
     assert_eq!(Settings::parse(&defaults.replace("shoulder=0","shoulder=-50")).unwrap().shoulder,-50);
     assert!(Settings::parse(&defaults.replace("draw=96","draw=999")).is_none());

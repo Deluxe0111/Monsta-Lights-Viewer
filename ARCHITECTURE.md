@@ -1,5 +1,11 @@
 # Aurora Viewer architecture
 
+Android 0.25.0 keeps outfit link identity separate from item identity. The
+wardrobe resolves both sets before a COF change, checks restrictions and
+compares readback before dispatching attachment changes. Inventory thumbnail
+lookups are scoped to visible inventory IDs. Movement UI reads flight, ground
+animations and seating independently of the optional shortcut preference.
+
 Android 0.24.0 adds an opt-in forward lighting pipeline. A parallel instance
 buffer follows draw sorting and shares the base pass's joint palette. A
 separate linear texture array holds normal, metallic/roughness and emissive

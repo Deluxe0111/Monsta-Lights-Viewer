@@ -223,6 +223,20 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                         (s.menu.inbox.next_profile(),s.menu.inbox.pictures())
                     };
                     if let Some(request)=request {net.send(request);}
+                    if !hidden {
+                        let previews={
+                            let s=state();
+                            let bag=&s.menu.bag;
+                            bag.visible.iter().filter(|(id,_)|!s.menu.rlv.has("showinv") && !bag.previews.contains_key(*id))
+                                .map(|(&id,&tex)|(id,tex)).collect::<Vec<_>>()
+                        };
+                        for (item,tex) in previews {
+                            if let Some(rgba)=world.images.portrait(&net,tex){
+                                let mut s=state();
+                                if s.menu.bag.visible.get(&item)==Some(&tex){s.menu.bag.previews.insert(item,rgba);}
+                            }
+                        }
+                    }
                     for id in pictures {
                         if let Some(bytes)=world.images.portrait(&net,id){
                             let mut s=state();
@@ -231,7 +245,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                     }
                 }
                 for cmd in commands {
-                    if matches!(cmd,NetCommand::EditInventory{..}){outfit=None;}
+                    if matches!(cmd,NetCommand::EditInventory{..}|NetCommand::UpdateOutfit{..}){outfit=None;}
                     if !state().menu.rlv.permit(&cmd){continue}
                     // Menu::command already applied the speech policy. Check public
                     // packets against newer rules without ever redirecting them twice.
@@ -350,7 +364,8 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
         match &event {
             NetEvent::InventoryContents(_)|NetEvent::InventoryUpdated{..}|NetEvent::InventoryItems(_)
             |NetEvent::InventoryFetchFailed{..}|NetEvent::InventoryItemsFailed{..}
-            |NetEvent::InventoryItemsMissing{..}|NetEvent::InventoryEdited{..}=>{
+            |NetEvent::InventoryItemsMissing{..}|NetEvent::InventoryEdited{..}|NetEvent::InventoryTreeFetched{..}
+            |NetEvent::OutfitUpdated{..}|NetEvent::InventoryFavoriteUpdated{..}=>{
                 let mut s=state();
                 let m=&mut s.menu;
                 m.bag.event(&event,&m.rlv,&mut m.commands);
@@ -425,6 +440,7 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
             NetEvent::MainRegionChanged { handle } if Some(handle) != region => {
                 outfit=None; world.clear(&net);
                 local = None;
+                state().menu.ground=false;
                 position = None;
                 started = Instant::now();
                 running=None;
@@ -533,6 +549,10 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 if let Some(r)=&mut outfit { for i in items { r.receive(i); } }
             }
             NetEvent::AvatarAnimations {avatar,anims,sources} => {
+                if Some(avatar)==agent {
+                    state().menu.ground=anims.iter().any(|(id,_)|matches!(id.as_u128(),
+                        0x1c7600d6661fb87befe2d7421eb93c86|0x1a2bd58e87ff0df80b4c53e047b0bb6e));
+                }
                 world.motions.update(avatar,anims,&sources);
                 dirty=true;
             }

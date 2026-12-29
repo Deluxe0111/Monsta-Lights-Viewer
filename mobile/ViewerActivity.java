@@ -192,6 +192,66 @@ public final class ViewerActivity extends NativeActivity implements InputManager
             showMenu();
         }
     }
+    private LinearLayout quick;
+    private TextView stand,travelCancel;
+    private final TextView[] keys=new TextView[3];
+    private void motion(int cmd){
+        if(!command(cmd,""))Toast.makeText(this,R.string.act_blocked,Toast.LENGTH_SHORT).show();
+    }
+    private TextView chip(int title){
+        TextView t=new TextView(this);
+        t.setGravity(Gravity.CENTER);t.setTextColor(0xff9df8de);t.setTextSize(13);
+        t.setText(title);t.setContentDescription(getString(title));
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(50*getResources().getDisplayMetrics().density);
+        bg.setColor(0xc9141c30);bg.setStroke(1,0x5581e4ce);
+        t.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x6697eed9),bg,null));
+        return t;
+    }
+    private void setupQuick(FrameLayout layout,int pad){
+        quick=new LinearLayout(this);
+        for(int i=0;i<3;i++){
+            TextView t=keys[i]=chip(R.string.act_jump);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(5*pad,4*pad);
+            lp.leftMargin=pad/3;quick.addView(t,lp);
+            t.setOnClickListener(v->motion((int)v.getTag()));
+        }
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);
+        lp.setMargins(0,0,pad,pad/2);
+        layout.addView(quick,lp);
+        stand=chip(R.string.act_stand);
+        stand.setOnClickListener(v->motion(35));
+        travelCancel=chip(android.R.string.cancel);
+        travelCancel.setOnClickListener(v->motion(45));
+        LinearLayout top=new LinearLayout(this);
+        for(TextView t:new TextView[]{stand,travelCancel}){
+            top.addView(t,new LinearLayout.LayoutParams(8*pad,4*pad));
+            t.setVisibility(View.GONE);
+        }
+        FrameLayout.LayoutParams floating=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
+        floating.topMargin=5*pad;layout.addView(top,floating);
+        quick.setVisibility(View.GONE);
+    }
+    private void quickTick(){
+        boolean seated=online() && "1".equals(panel(24));
+        String flags=online()?panel(19):"";
+        stand.setVisibility(seated?View.VISIBLE:View.GONE);
+        travelCancel.setVisibility(flags.endsWith("+")?View.VISIBLE:View.GONE);
+        boolean show=online() && !seated && options.on(Options.Key.QUICK);
+        quick.setVisibility(show?View.VISIBLE:View.GONE);
+        if(dock.reserve!=show){dock.reserve=show;dock.requestLayout();}
+        boolean fly=flags.startsWith("1");
+        if(!show || Boolean.valueOf(fly).equals(quick.getTag()))return;
+        quick.setTag(fly);
+        int[] ids=fly?new int[]{R.string.act_down,R.string.act_land,R.string.act_up}:
+            new int[]{R.string.ground_short,R.string.act_fly,R.string.act_jump};
+        int[] cmd=fly?new int[]{40,38,39}:new int[]{36,38,37};
+        for(int i=0;i<3;i++){
+            keys[i].setText(ids[i]);keys[i].setTag(cmd[i]);
+            keys[i].setContentDescription(getString(cmd[i]==36?R.string.act_sit:ids[i]));
+        }
+    }
     private boolean menuKey(KeyEvent e){
         if(e.getKeyCode()==KeyEvent.KEYCODE_BUTTON_START){
             if(e.getAction()==KeyEvent.ACTION_UP){
@@ -217,8 +277,15 @@ public final class ViewerActivity extends NativeActivity implements InputManager
         if(e.getAction()==KeyEvent.ACTION_UP && !e.isCanceled()){
             if(shortcut==1)setCamera(!first);
             else if(shortcut==4)input(6,0,0,0,0,0);
-            else if(shortcut>=10){
-                if(!command(new int[]{37,35,38,39,40}[shortcut-10],""))
+            else if(shortcut==16){
+                new AlertDialog.Builder(this).setMessage(R.string.act_home)
+                    .setNegativeButton(android.R.string.cancel,null)
+                    .setPositiveButton(R.string.act_confirm,(d,w)->motion(41)).show();
+            }else if(shortcut==17 || shortcut==18){
+                if(menu==null)toggleMenu();
+                if(menu!=null)menu.open(shortcut==17?11:10);
+            }else if(shortcut>=10){
+                if(!command(new int[]{37,35,38,39,40,36}[shortcut-10],""))
                     android.widget.Toast.makeText(this,R.string.act_blocked,android.widget.Toast.LENGTH_SHORT).show();
             }
             else{
@@ -271,7 +338,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
             String pending=online()?panel(18):"0";
             String title=getString(R.string.menu)+(pending.equals("0")?"":" · "+pending);
             if(!title.contentEquals(menuButton.getText()))menuButton.setText(title);
-            dock.tick();
+            quickTick();dock.tick();
             if(menu!=null)menu.tick();
             main.postDelayed(this, 350);
         }
@@ -380,6 +447,7 @@ public final class ViewerActivity extends NativeActivity implements InputManager
             lp.setMargins(pad/3,pad/4,0,pad/4);bar.addView(b,lp);
         }
         layout.addView(bar,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
+        setupQuick(layout,pad);
         layout.setOnApplyWindowInsetsListener((v,in) -> {
             int bottom=in.getSystemWindowInsetBottom();
             if(Build.VERSION.SDK_INT>=30)bottom=Math.max(bottom,in.getInsets(WindowInsets.Type.ime()).bottom);

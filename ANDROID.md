@@ -1,10 +1,24 @@
-# Monsta Lights Android preview 0.24.0
+# Monsta Lights Android preview 0.25.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. RLVa is on by default with partial command support.
 There is no HUD renderer, terrain or whole-outfit replacement in this build.
+
+## Inventory, Outfits and movement (0.25.0)
+
+- Inventory starts at My inventory. Filter the open folder or sort its items.
+  Search checks folder names and open items first. Search all inventory folders
+  explicitly scans ordinary folders in batches of 12, up to 2,500 matching items.
+  Back or changing folders stops the scan. No inventory index is saved to disk.
+- Outfits shows saved folders and available thumbnail images. Open one to
+  add or replace, rename, wear individual pieces or unlink a saved piece.
+  Pick Add to saved outfit on an original, then select a destination and confirm.
+  Save current as creates a new folder. Test with a disposable outfit first.
+- Home is in the main menu. Interface controls the bottom-right shortcuts.
+  Test ground sit, a chair, Stand with shortcuts hidden, flight altitude,
+  Controls bindings and RLVa locks. Release script controls is in Controls.
 
 ## Experimental lighting (0.24.0)
 

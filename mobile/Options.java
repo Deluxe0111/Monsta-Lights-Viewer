@@ -26,6 +26,7 @@ final class Options {
         TOUCH_SPEED("touch_speed",R.string.opt_touch_speed,4,25,200,5,100,"%",-1,-1),
         INVERT_TOUCH("invert_touch",R.string.opt_invert_touch,4,0,1,1,0,"",-1,-1),
         SWAP_TOUCH("swap_touch",R.string.opt_swap_touch,4,0,1,1,0,"",-1,-1),
+        QUICK("quick",R.string.quick,5,0,1,1,1,"",-1,-1),
         STATS("stats",R.string.stats_toggle,5,0,1,1,1,"",-1,-1),
         AWAKE("awake",R.string.opt_awake,5,0,1,1,0,"",-1,-1),
         FONT("font",R.string.opt_font,6,12,24,1,15," sp",-1,-1),
@@ -36,10 +37,10 @@ final class Options {
         FPS("fps",R.string.opt_fps,1,0,6,1,4,"",2,3),
         SHOULDER("shoulder",R.string.opt_shoulder,3,-100,100,5,0,"cm",-1,-1),
         RUN("run",R.string.opt_run,4,0,1,1,0,"",-1,-1),
-        BIND_X("bind_x",R.string.opt_bind_x,4,0,14,1,1,"",-1,-1),
-        BIND_Y("bind_y",R.string.opt_bind_y,4,0,14,1,2,"",-1,-1),
-        BIND_L1("bind_l1",R.string.opt_bind_l1,4,0,14,1,3,"",-1,-1),
-        BIND_R1("bind_r1",R.string.opt_bind_r1,4,0,14,1,4,"",-1,-1),
+        BIND_X("bind_x",R.string.opt_bind_x,4,0,18,1,1,"",-1,-1),
+        BIND_Y("bind_y",R.string.opt_bind_y,4,0,18,1,2,"",-1,-1),
+        BIND_L1("bind_l1",R.string.opt_bind_l1,4,0,18,1,3,"",-1,-1),
+        BIND_R1("bind_r1",R.string.opt_bind_r1,4,0,18,1,4,"",-1,-1),
         RLV("rlv",R.string.rlv_on,8,0,1,1,1,"",-1,-1),
         RLV_MOVE("rlv_move",R.string.rlv_move,8,0,1,1,0,"",-1,-1),
         NAMES("names",R.string.name_mode,6,0,2,1,0,"",-1,-1),
@@ -102,7 +103,7 @@ final class Options {
         StringBuilder data=new StringBuilder();
         SharedPreferences.Editor save=prefs.edit();
         for(Key k:Key.values()){
-            if(k==Key.BACKGROUND){save.putInt(k.name,get(k));continue;}
+            if(k==Key.BACKGROUND || k==Key.QUICK){save.putInt(k.name,get(k));continue;}
             if(data.length()>0)data.append(',');
             data.append(k.name).append('=').append(get(k));
             save.putInt(k.name,get(k));

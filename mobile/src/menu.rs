@@ -11,6 +11,7 @@ pub(crate) fn clean(s:&str)->String {
 
 #[derive(Default)]
 pub struct Menu {
+    pub ground:bool,
     pub bag:crate::bag::Bag,
     pub actions:crate::actions::Actions,
     pub people:String,
@@ -55,6 +56,7 @@ impl Menu {
             5 if !self.rlv.has("showloc")=>self.location.clone(),
             14=>self.rlv.report(),
             22=>if self.rlv.locked(){"locked"}else if self.detached{"free"}else{"follow"}.into(),
+            24=>u8::from(self.ground || self.rlv.seated).to_string(),
             23=>self.blocked.into(),
             21 if !self.rlv.has("showinv")=>self.bag.panel.clone(),
             16..=20=>self.action_panel(page),
@@ -70,7 +72,7 @@ impl Menu {
         }
         if self.commands.len()>=8 {return false;}
         match kind {
-            50..=59=>{
+            50..=59|70..=89=>{
                 if kind==57 && self.teleport==1{return false}
                 if kind==57 && !self.rlv.permit(&NetCommand::TeleportLandmark(Uuid::nil())){
                     self.blocked="tp";return false

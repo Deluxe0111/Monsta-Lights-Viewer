@@ -91,7 +91,9 @@ final class ChatDock extends LinearLayout {
         addView(strip,new LayoutParams(-2,dp(48)));
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    boolean reserve;
     @Override protected void onMeasure(int w,int h){
+        if(reserve)w=MeasureSpec.makeMeasureSpec(Math.max(dp(80),MeasureSpec.getSize(w)-dp(204)),MeasureSpec.AT_MOST);
         int width=MeasureSpec.getSize(w);
         textWidth=Math.max(dp(72),Math.min(dp(380),width<dp(500)?width-dp(18):width*55/100));
         preview.setMaxWidth(textWidth);
@@ -172,7 +174,7 @@ final class ChatDock extends LinearLayout {
             int i=j*4;c[j]=Color.argb(bytes[i+3]&255,bytes[i]&255,bytes[i+1]&255,bytes[i+2]&255);
         }
         Bitmap b=Bitmap.createBitmap(c,64,64,Bitmap.Config.ARGB_8888);
-        pictures.put(id,b);return b;
+        if(!id.startsWith("bag:"))pictures.put(id,b);return b;
     }
     private void rebuild(boolean follow){
         int scroll=strip.getScrollX();row.removeAllViews();
