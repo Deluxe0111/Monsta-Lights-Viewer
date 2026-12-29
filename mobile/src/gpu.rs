@@ -707,9 +707,12 @@ impl Probe{
         let face=self.face%6;
         let (dir,up)=[(Vec3::X,Vec3::Y),(-Vec3::X,Vec3::Y),(Vec3::Y,-Vec3::Z),
             (-Vec3::Y,Vec3::Z),(Vec3::Z,Vec3::Y),(-Vec3::Z,Vec3::Y)][face as usize];
-        let mut projection=Mat4::perspective_infinite_reverse_rh(std::f32::consts::FRAC_PI_2,1.,0.08);
-        projection.x_axis.x *= -1.;
-        let matrix=projection*Mat4::look_to_rh(Vec3::ZERO,dir,up);
+        // Ninety-degree reversed-Z projection. Cube U increases opposite
+        // the camera's usual right vector. W is forward distance.
+        let matrix=Mat4::from_cols(
+            up.cross(dir).extend(0.),up.extend(0.),
+            glam::Vec4::W*0.08,dir.extend(0.)
+        ).transpose();
         queue.write_buffer(&self.camera,0,bytemuck::cast_slice(&matrix.to_cols_array()));
         let target=cube.create_view(&w::TextureViewDescriptor{
             dimension:Some(w::TextureViewDimension::D2),base_array_layer:face,array_layer_count:Some(1),..Default::default()
