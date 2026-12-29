@@ -1,10 +1,16 @@
-# Monsta Lights Android preview 0.26.1
+# Monsta Lights Android preview 0.26.2
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. RLVa is on by default with partial command support.
 There is no HUD renderer, terrain or whole-outfit replacement in this build.
+
+## Inventory order (0.26.2)
+
+When browsing, system folders come first, then custom folders, then loose items.
+The selected sort applies within each group. Search and the Outfits gallery
+keep their previous ordering. This only changes how inventory is displayed.
 
 ## Glossy avatar checks (0.26.1)
 

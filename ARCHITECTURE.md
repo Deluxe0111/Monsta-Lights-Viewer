@@ -1,5 +1,7 @@
 # Aurora Viewer architecture
 
+Android 0.26.2 groups inventory tree siblings by system folder, user folder and item before expansion and pagination. Folder metadata determines the group independently of display names.
+
 Android 0.26.1 uses reversed Depth32Float and draws solid texels of fully tinted blended avatar layers in the depth-writing pass before blending. Rigged imports reconcile near-parallel normals at identical positions and weights within a mesh. PBR details retain mip zero (256 px), reflection weight fades continuously with roughness and direct highlights roll off before emission.
 
 Android 0.26.0 assigns opt-in avatar colour upgrades a separate array at

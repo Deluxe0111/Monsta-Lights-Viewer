@@ -136,7 +136,11 @@ impl Bag {
                     }
                 }
             }
-            rows.sort_by_cached_key(|(k,n,id,ty,flags,_,date,_)|(*k,match self.sort{
+            // Group siblings before expansion and paging. Saved outfits and
+            // merchant stock are user-created despite their special types.
+            rows.sort_by_cached_key(|(k,n,id,ty,flags,_,date,_)|(*k,
+                tree && *k==0 && (*ty<0 || matches!(*ty,47|53)),
+                match self.sort{
                 1=>date.saturating_neg(),2=>i64::from(*ty),3=>-i64::from(flags&1),_=>0
             },n.to_lowercase(),*id));
             if tree {
@@ -699,6 +703,31 @@ mod tests{
         b.version=Some(9);
         b
     }
+    #[test]
+    fn inventory_groups_system_folders_before_custom_folders(){
+        let mut b=setup();
+        b.selected=None;
+        for (i,name,kind) in [(6,"!Custom",-1),(7,"Textures",0),(8,"Objects",-1),(9,"!Outfit",47)]{
+            b.folders.insert(id(i),InvFolder{id:id(i),parent:b.root,name:name.into(),type_default:kind,..Default::default()});
+        }
+        b.items.insert(id(10),InvItem{id:id(10),parent:b.root,name:"!Item".into(),asset_type:6,..Default::default()});
+        let names=|b:&Bag|b.panel.lines().skip(1).map(|line|line.split('\t').nth(4).unwrap()).collect::<Vec<_>>().join(",");
+        for sort in 0..=3{
+            b.sort=sort;
+            b.paint();
+            let order=names(&b);
+            if sort==2{
+                assert_eq!(order,"Textures,Current Outfit,!Custom,Objects,!Outfit,!Item");
+            }else{
+                assert_eq!(order,"Current Outfit,Textures,!Custom,!Outfit,Objects,!Item");
+            }
+        }
+        b.sort=0;
+        b.query="t".into();
+        b.paint();
+        assert_eq!(names(&b),"!Custom,!Outfit,Current Outfit,Objects,Textures,!Item");
+    }
+
     #[test]
     fn only_delete_the_current_outfit_link(){
         let mut b=setup();
