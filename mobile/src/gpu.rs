@@ -368,7 +368,7 @@ impl Gpu {
             label: Some("Depth"),
             size: w::Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: 1, sample_count: 1, dimension: w::TextureDimension::D2,
-            format: w::TextureFormat::Depth16Unorm,
+            format: w::TextureFormat::Depth32Float,
             usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::TEXTURE_BINDING, view_formats: &[],
         }).create_view(&Default::default()));
     }
@@ -578,13 +578,16 @@ fn pipeline_for(device:&w::Device,format:w::TextureFormat,lit:bool,blend:bool)->
                 buffers: &layouts[..if lit {3}else{2}],
             },
             fragment: Some(w::FragmentState {
-                module: &shader, entry_point: Some(if lit {"fs_lit"}else{"fs"}), compilation_options: Default::default(),
+                module: &shader, entry_point: Some(match (lit,blend){
+                    (true,true)=>"fs_lit",(true,false)=>"fs_lit_solid",
+                    (false,true)=>"fs",(false,false)=>"fs_solid",
+                }), compilation_options: Default::default(),
                 targets: &[Some(w::ColorTargetState{format,
                     blend:blend.then_some(w::BlendState::ALPHA_BLENDING),write_mask:w::ColorWrites::ALL})],
             }),
             primitive: Default::default(),
             depth_stencil: Some(w::DepthStencilState {
-                format: w::TextureFormat::Depth16Unorm,
+                format: w::TextureFormat::Depth32Float,
                 depth_write_enabled: !blend, depth_compare: w::CompareFunction::Greater,
                 stencil: Default::default(), bias: Default::default(),
             }),
@@ -673,7 +676,13 @@ fn split_draw(span:DrawSpan,instances:&[crate::world::Instance],solid:&mut Vec<D
     for i in span.instances.clone(){
         if instances[i as usize][3][3]<0.{
             if start<i{solid.push(DrawSpan{instances:start..i,..span.clone()});}
-            glass.push(DrawSpan{instances:i..i+1,..span.clone()});
+            // A rigged applier can share the root and sort key of every
+            // other layer. Establish depth for its opaque texels first.
+            let layer=DrawSpan{instances:i..i+1,..span.clone()};
+            if !span.scenery && instances[i as usize][3][3]<=-0.999{
+                solid.push(layer.clone());
+            }
+            glass.push(layer);
             start=i+1;
         }
     }
@@ -695,7 +704,7 @@ impl Probe{
         let depth=device.create_texture(&w::TextureDescriptor{
             label:Some("Probe depth"),size:w::Extent3d{width:128,height:128,depth_or_array_layers:1},
             mip_level_count:1,sample_count:1,dimension:w::TextureDimension::D2,
-            format:w::TextureFormat::Depth16Unorm,usage:w::TextureUsages::RENDER_ATTACHMENT,view_formats:&[],
+            format:w::TextureFormat::Depth32Float,usage:w::TextureUsages::RENDER_ATTACHMENT,view_formats:&[],
         }).create_view(&Default::default());
         Self{group,camera,depth,face:0,last:None}
     }
@@ -763,8 +772,8 @@ impl Lit {
         let pipeline=pipeline_for(device,format,true,false);
         let maps=device.create_texture(&w::TextureDescriptor {
             label:Some("Linear material maps"),
-            size:w::Extent3d{width:SIDE/2,height:SIDE/2,depth_or_array_layers:DETAILS as u32},
-            mip_level_count:LEVELS-1,sample_count:1,dimension:w::TextureDimension::D2,
+            size:w::Extent3d{width:SIDE,height:SIDE,depth_or_array_layers:DETAILS as u32},
+            mip_level_count:LEVELS,sample_count:1,dimension:w::TextureDimension::D2,
             format:w::TextureFormat::Rgba8Unorm,
             usage:w::TextureUsages::COPY_DST|w::TextureUsages::TEXTURE_BINDING,view_formats:&[],
         });
@@ -788,10 +797,10 @@ impl Lit {
         for (slot,p) in scene.used.detail.iter().enumerate(){
             let last=&mut self.uploaded[slot];
             if last.ptr_eq(&Arc::downgrade(p)){continue}
-            for (level,data) in p.0.iter().enumerate().skip(1){
+            for (level,data) in p.0.iter().enumerate(){
                 let edge=SIDE>>level;
                 queue.write_texture(w::TexelCopyTextureInfo{
-                    texture:&self.maps,mip_level:(level-1) as u32,origin:w::Origin3d{x:0,y:0,z:slot as u32},
+                    texture:&self.maps,mip_level:level as u32,origin:w::Origin3d{x:0,y:0,z:slot as u32},
                     aspect:w::TextureAspect::All,
                 },data,w::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(edge*4),rows_per_image:Some(edge)},
                 w::Extent3d{width:edge,height:edge,depth_or_array_layers:1});
@@ -821,6 +830,19 @@ fn colour_pass(device:&w::Device,format:w::TextureFormat,high:&w::Texture) -> (w
         });
         let group=make_group(device,&pipeline,&textures,&camera,&bones,high,None);
         (pipeline,camera,textures,group,bones)
+}
+
+#[test]
+fn layered_applier_depth(){
+    let mut instances=[crate::world::Instance::default();4];
+    instances[1][3][3]=-1.;
+    instances[2][3][3]=-0.5;
+    instances[3][3][3]=0.25;
+    let span=DrawSpan{scenery:false,own:true,indices:0..3,base:0,instances:1..4};
+    let (mut solid,mut glass)=(Vec::new(),Vec::new());
+    split_draw(span,&instances,&mut solid,&mut glass);
+    assert_eq!(solid.iter().map(|d|d.instances.clone()).collect::<Vec<_>>(),vec![1..2,3..4]);
+    assert_eq!(glass.iter().map(|d|d.instances.clone()).collect::<Vec<_>>(),vec![1..2,2..3]);
 }
 
 // Exercise the same vertex format, texture array, bind group and shader as
@@ -898,9 +920,9 @@ fn readback(lighting:bool) {
         queue.write_buffer(&lit.data,0,bytemuck::cast_slice(&data));
         queue.write_texture(w::TexelCopyTextureInfo{
             texture:&lit.maps,mip_level:0,origin:w::Origin3d::ZERO,aspect:w::TextureAspect::All,
-        },&vec![255;(SIDE*SIDE) as usize],
-        w::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(SIDE*2),rows_per_image:Some(SIDE/2)},
-        w::Extent3d{width:SIDE/2,height:SIDE/2,depth_or_array_layers:1});
+        },&vec![255;(SIDE*SIDE*4) as usize],
+        w::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(SIDE*4),rows_per_image:Some(SIDE)},
+        w::Extent3d{width:SIDE,height:SIDE,depth_or_array_layers:1});
         lit
     });
     let blend=pipeline_for(&device,format,lighting,true);
@@ -918,7 +940,7 @@ fn readback(lighting:bool) {
     let target=image(format,w::TextureUsages::RENDER_ATTACHMENT|w::TextureUsages::COPY_SRC);
     let mut spheres=crate::sphere::Spheres::new(&device,format);
     let colour=spheres.prepare(&device,(4,4),format);
-    let depth=image(w::TextureFormat::Depth16Unorm,w::TextureUsages::RENDER_ATTACHMENT|w::TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
+    let depth=image(w::TextureFormat::Depth32Float,w::TextureUsages::RENDER_ATTACHMENT|w::TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
     let output=device.create_buffer(&w::BufferDescriptor {
         label:None,size:1024,usage:w::BufferUsages::COPY_DST|w::BufferUsages::MAP_READ,mapped_at_creation:false,
     });

@@ -278,10 +278,9 @@ impl Images {
                     }else{ self.failed(job.key,false); }
                 }
                 (Key::Texture(id)|Key::Detail(id),ResultData::Image(image,prefix))=>{
-                    if let Some(mut p)=image {
+                    if let Some(p)=image {
                         if matches!(job.key,Key::Detail(_)){
                             if self.details.len()<DETAILS || self.details.contains_key(&id) {
-                                p.0[0]=Vec::new();
                                 self.details.insert(id,Arc::new(p));
                             }
                         }else{self.insert(id,p);}

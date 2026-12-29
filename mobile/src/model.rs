@@ -147,6 +147,43 @@ pub fn prim(params: &aurora_prim::VolumeParams,lod:u8) -> Model {
     Model { faces, ..Default::default() }
 }
 
+// Only reconcile near-parallel normals on coincident, identically weighted
+// vertices of one asset. Any crease in the group vetoes the entire merge.
+fn smooth_splits(faces:&mut [Face]){
+    let count=faces.iter().map(|f|f.skin.len()).sum::<usize>();
+    if count>200_000{return;}
+    let mut groups=std::collections::HashMap::with_capacity(count);
+    let key=|p:[f32;3],w:[[u8;4];2]|(p.map(|x|if x==0.{0}else{x.to_bits()}),w);
+    for f in faces.iter(){
+        for ((&p,&w),&n) in f.points.iter().zip(&f.skin).zip(&f.normals){
+            let n=Vec3::from_array(n).normalize_or_zero();
+            let (first,sum,num)=groups.entry(key(p,w)).or_insert((n,Vec3::ZERO,0i32));
+            if first.dot(n)<0.984808 { *num=-1; }
+            if *num>=0 { *sum+=n; *num+=1; }
+        }
+    }
+    for f in faces{
+        for ((&p,&w),n) in f.points.iter().zip(&f.skin).zip(&mut f.normals){
+            if let Some((_,sum,num))=groups.get(&key(p,w)){
+                if *num>1 { *n=sum.normalize_or_zero().to_array(); }
+            }
+        }
+    }
+}
+
+#[test]
+fn rigged_splits_respect_creases_and_weights(){
+    let face=|u:f32| Face{points:vec![[0.;3],[1.;3],[2.;3]],skin:vec![[[0;4],[255,0,0,0]];3],
+        normals:vec![[0.,0.,1.];3],uvs:vec![[u,0.];3],indices:vec![0,1,2]};
+    let mut f=[face(0.),face(1.)];
+    f[1].normals=vec![[0.1,0.,1.],[1.,0.,0.],[0.1,0.,1.]];
+    f[1].skin[2][0][0]=1;
+    smooth_splits(&mut f);
+    assert_eq!(f[0].normals[0],f[1].normals[0]);
+    assert_ne!(f[0].uvs[0],f[1].uvs[0]);
+    for i in 1..3 { assert_ne!(f[0].normals[i],f[1].normals[i]); }
+}
+
 // Keep bind-space data shared between wearers. The GPU applies each wearer's palette.
 pub fn imported(faces: Vec<MeshFace>, skin: Option<SkinInfo>) -> Model {
     let rig=&crate::motion::RIG;
@@ -154,7 +191,7 @@ pub fn imported(faces: Vec<MeshFace>, skin: Option<SkinInfo>) -> Model {
         (*rig.names.get(name).unwrap_or(&rig.pelvis),s.bind_pose(i).unwrap_or(s.bind_shape))
     }).collect()).unwrap_or_default();
     let mut rigged=false;
-    let faces=faces.into_iter().map(|f| {
+    let mut faces:Vec<Face>=faces.into_iter().map(|f| {
         let mut skin=Vec::new();
         if !bind.is_empty() && !f.positions.is_empty() && f.weights.len()==f.positions.len() && f.joints.len()==f.positions.len() {
             rigged=true;
@@ -170,6 +207,7 @@ pub fn imported(faces: Vec<MeshFace>, skin: Option<SkinInfo>) -> Model {
         }
         Face {skin,points:f.positions,uvs:f.uvs,normals:f.normals,indices:f.indices}
     }).collect();
+    if rigged { smooth_splits(&mut faces); }
     let overrides=skin.filter(|s|!s.alt_inverse_bind.is_empty());
     Model {faces,rigged,overrides,bind:std::sync::Arc::new(bind)}
 }

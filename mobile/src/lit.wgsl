@@ -57,7 +57,22 @@ fn unit(v:vec3<f32>) -> vec3<f32> {
     return out;
 }
 
-@fragment fn fs_lit(in: LitVertex) -> @location(0) vec4<f32> {
+@fragment fn fs_lit(in: LitVertex) -> @location(0) vec4<f32> {return shade_lit(in,false);}
+@fragment fn fs_lit_solid(in: LitVertex) -> @location(0) vec4<f32> {return shade_lit(in,true);}
+
+// Smooth response at the roughness boundary and soften high-frequency
+// reflections on curved surfaces without changing fullbright or emission.
+fn room_colour(ray:vec3<f32>,rough:f32)->vec3<f32>{
+    let spread=0.12*rough*rough;
+    let d=vec2<f32>(spread,-spread);
+    return 0.25*(
+        textureSampleLevel(room,filtering,ray+d.xxx,0.0).rgb +
+        textureSampleLevel(room,filtering,ray+d.xyy,0.0).rgb +
+        textureSampleLevel(room,filtering,ray+d.yxy,0.0).rgb +
+        textureSampleLevel(room,filtering,ray+d.yyx,0.0).rgb);
+}
+
+fn shade_lit(in: LitVertex,solid:bool) -> vec4<f32> {
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
     let px = dpdx(in.world);
@@ -69,6 +84,11 @@ fn unit(v:vec3<f32>) -> vec3<f32> {
     let layer = i32(in.layers.x);
     let pixel = sample_base(layer,in.uv,dx,dy);
     let alpha = opacity(pixel.a,in.tint.w);
+    let geo = unit(in.normal);
+    let nx = dpdx(geo);
+    let ny = dpdy(geo);
+    let variance = min(0.12,0.25*(dot(nx,nx)+dot(ny,ny)));
+    if solid && alpha<0.999 { discard; }
     if layer != 0 && pixel.a < in.tint.w { discard; }
     let base = pixel.rgb * in.tint.rgb;
     if in.layers.y == 2u { return vec4<f32>(base,alpha); }
@@ -77,14 +97,16 @@ fn unit(v:vec3<f32>) -> vec3<f32> {
     let bump = i32(ids & 63u);
     let mr = i32((ids >> 6u) & 63u);
     let glow = i32(ids >> 12u);
-    var n = unit(in.normal);
+    var n = geo;
     let det = mx.x*my.y - my.x*mx.y;
     if bump != 0 && abs(det) > 1e-14 {
         let map_n = textureSampleGrad(details,filtering,in.maps.xy,bump-1,mx.xy,my.xy).rgb*2.0-1.0;
         let tangent = (px*my.y-py*mx.y)*sign(det);
         let t = unit(tangent-n*dot(n,tangent));
         let b = cross(n,t)*sign(dot(cross(n,t),(py*mx.x-px*my.x)*sign(det)));
-        n = unit(t*map_n.x + b*map_n.y + n*map_n.z);
+        if dot(t,t)>0.99 && dot(b,b)>0.99 && dot(map_n,map_n)>0.0001 {
+            n = unit(t*map_n.x + b*map_n.y + n*map_n.z);
+        }
     }
     var surface = in.factors.xy;
     if mr != 0 {
@@ -101,7 +123,8 @@ fn unit(v:vec3<f32>) -> vec3<f32> {
     let half_dir = unit(sun + unit(lights.eye.xyz-in.world));
     let direct = max(dot(n,sun),0.0)*lights.sun.w;
     let ambient = mix(vec3<f32>(0.34,0.32,0.31),vec3<f32>(0.58,0.61,0.66),0.5+0.5*n.z);
-    let smoothness = 1.0-clamp(surface.y,0.0,1.0);
+    let rough = sqrt(clamp(surface.y*surface.y+variance,0.0009,1.0));
+    let smoothness = 1.0-rough;
     let shine = pow(max(dot(n,half_dir),0.0),4.0+96.0*smoothness*smoothness);
     let specular = mix(vec3<f32>(0.04),base,surface.x);
     var irradiance = ambient*lights.factors.x + direct*0.54;
@@ -113,14 +136,18 @@ fn unit(v:vec3<f32>) -> vec3<f32> {
         irradiance += lamp.rgb*lamp.a*fall*fall*max(dot(n,unit(delta)),0.0);
     }
     let diffuse = base*irradiance*(1.0-0.35*surface.x);
-    var result = diffuse+specular*shine*direct*(0.3+2.7*smoothness)+emission*lights.factors.y;
-    if lights.factors.z>0.0 && smoothness>0.22 {
+    var result = diffuse+specular*shine*direct*(0.3+2.0*smoothness);
+    if lights.factors.z>0.0 && smoothness>0.1 {
         let v = unit(lights.eye.xyz-in.world);
         let ray = reflect(-v,n);
-        let reflected = textureSampleLevel(room,filtering,ray,0.0).rgb;
+        let reflected = room_colour(ray,rough);
         let fresnel = specular + (vec3<f32>(1.0)-specular)*pow(1.0-clamp(dot(n,v),0.0,1.0),5.0);
-        let weight = lights.factors.z*smoothness*smoothness;
+        let weight = lights.factors.z*smoothness*smoothness*smoothstep(0.1,0.35,smoothness);
         result = result*(1.0-weight*surface.x*0.6)+reflected*fresnel*weight;
     }
-    return vec4<f32>(result,alpha);
+    // Roll off bright lighting by luminance peak, preserving hue.
+    let peak = max(max(result.r,result.g),result.b);
+    let excess = max(peak-0.75,0.0);
+    let gain = min(1.0,(0.75+excess/(1.0+4.0*excess))/max(peak,0.0001));
+    return vec4<f32>(result*gain+emission*lights.factors.y,alpha);
 }

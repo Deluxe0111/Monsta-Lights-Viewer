@@ -1,5 +1,7 @@
 # Aurora Viewer architecture
 
+Android 0.26.1 uses reversed Depth32Float and draws solid texels of fully tinted blended avatar layers in the depth-writing pass before blending. Rigged imports reconcile near-parallel normals at identical positions and weights within a mesh. PBR details retain mip zero (256 px), reflection weight fades continuously with roughness and direct highlights roll off before emission.
+
 Android 0.26.0 assigns opt-in avatar colour upgrades a separate array at
 indices 512 and above. Planar projection precedes UV transforms and picking.
 Negative cutoff identifies opacity for back-to-front blended draw spans.

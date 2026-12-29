@@ -1,10 +1,19 @@
-# Monsta Lights Android preview 0.26.0
+# Monsta Lights Android preview 0.26.1
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. RLVa is on by default with partial command support.
 There is no HUD renderer, terrain or whole-outfit replacement in this build.
+
+## Glossy avatar checks (0.26.1)
+
+Orbit a glossy layered outfit while standing and moving. Check highlights at
+UV splits, alpha edges and close-fitting layers. If a line persists, compare
+with scene reflections at zero, then restore reflections and try disabling
+PBR detail maps separately. Check heat and frame pacing on phones as well.
+The 32 detail slots now use 256 px maps, adding 8 MiB with mipmaps.
+Depth storage increases by two bytes per pixel.
 
 ## Rendering controls (0.26.0)
 

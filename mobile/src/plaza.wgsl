@@ -95,11 +95,15 @@ fn deform(position:vec3<f32>,colour:vec3<f32>,joints:vec4<u32>,weights:vec4<f32>
     return out;
 }
 
-@fragment fn fs(in: Varying) -> @location(0) vec4<f32> {
+@fragment fn fs(in: Varying) -> @location(0) vec4<f32> {return shade_base(in,false);}
+@fragment fn fs_solid(in: Varying) -> @location(0) vec4<f32> {return shade_base(in,true);}
+
+fn shade_base(in: Varying,solid:bool) -> vec4<f32> {
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
     let pixel = sample_base(in.layer,in.uv,dx,dy);
     if (in.layer != 0 && pixel.a < in.cutoff) { discard; }
+    if solid && in.cutoff < 0.0 && opacity(pixel.a,in.cutoff)<0.999 {discard;}
     let base = select(pixel.rgb, vec3<f32>(1.0), in.layer == 0);
     return vec4<f32>(in.colour * base, opacity(pixel.a,in.cutoff));
 }
