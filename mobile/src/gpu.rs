@@ -143,6 +143,10 @@ pub struct Gpu {
     depth: Option<w::TextureView>,
     spheres:Option<crate::sphere::Spheres>,
     lit: Option<Lit>,
+    high:High,
+    alpha:Option<(w::RenderPipeline,w::BindGroup)>,
+    opaque:Vec<DrawSpan>,
+    glass:Vec<DrawSpan>,
     pipeline: w::RenderPipeline,
     camera: w::Buffer,
     bones:w::Buffer,
@@ -230,22 +234,34 @@ impl Gpu {
             required_limits: w::Limits {max_storage_buffers_per_shader_stage:1,..w::Limits::downlevel_defaults().using_resolution(adapter.limits())},
             ..Default::default()
         }, None).await?;
-        let (pipeline,camera,textures,group,bones) = colour_pass(&device,config.format);
+        let high=High::new(&device,1,2);
+        let (pipeline,camera,textures,group,bones) = colour_pass(&device,config.format,&high.bank);
         let mesh = plaza();
         let vertices = device.create_buffer_init(&w::util::BufferInitDescriptor {
             label: Some("Plaza"), contents: bytemuck::cast_slice(&mesh), usage: w::BufferUsages::VERTEX | w::BufferUsages::COPY_DST,
         });
         let instances=instance_buffer(&device,1);
         Ok(Self { scenery:Scenery::default(),travel:Default::default(),posed:Vec::new(),worn:Vec::new(),instances,cpu_scene:None,scratch:Vec::new(),last_pose:None,was_moving:false,
-            surface, device, queue, config, depth: None, spheres:None, lit:None, pipeline, camera, bones, motion:Default::default(),
+            surface, device, queue, config, depth: None, spheres:None, lit:None, high, alpha:None,opaque:vec![],glass:vec![], pipeline, camera, bones, motion:Default::default(),
             group, textures, uploaded:vec![std::sync::Weak::new();LAYERS], vertices, indices: None, indexed: None, count: mesh.len() as u32,
         })
     }
 
     pub fn world(&mut self, scene:Arc<crate::world::Batch>) {
+        let (size,count)=if scene.used.high.is_empty(){(1,2)}else{(scene.used.size,scene.used.count)};
+        if self.high.bank.width()!=size || self.high.uploaded.len()!=count as usize{
+            self.high=High::new(&self.device,size,count);
+            self.group=make_group(&self.device,&self.pipeline,&self.textures,&self.camera,&self.bones,&self.high.bank,None);
+            self.lit=None;self.alpha=None;
+        }
+        self.high.update(&self.queue,&scene.used);
+        if self.lit.is_some()==scene.lighting.is_empty(){self.alpha=None;}
         if scene.lighting.is_empty(){self.lit=None;}else{
-            let lit=self.lit.get_or_insert_with(||Lit::new(&self.device,self.config.format,&self.textures,&self.camera,&self.bones));
+            let lit=self.lit.get_or_insert_with(||Lit::new(&self.device,self.config.format,&self.textures,&self.camera,&self.bones,&self.high.bank));
             lit.update(&self.device,&self.queue,&scene);
+            if scene.light_data[1][2]>0.{
+                lit.probe.get_or_insert_with(||Probe::new(&self.device,&self.pipeline,&self.textures,&self.bones,&self.high.bank));
+            }else{lit.probe=None;}
         }
         // Each batch retains its exact images even across eviction and surface recreation.
         for (&slot,p) in &scene.used.layers {
@@ -278,6 +294,22 @@ impl Gpu {
         self.motion=scene.motion.clone();
         self.indexed = Some(scene.draws.clone());
         self.scenery.sync(&self.device,&self.queue,&scene);
+        self.opaque.clear();self.glass.clear();
+        for (idx,range,own) in &scene.draws{
+            split_draw(DrawSpan{scenery:false,own:*own,base:0,indices:idx.clone(),instances:range.clone()},
+                &scene.instances,&mut self.opaque,&mut self.glass);
+        }
+        for (key,range) in &scene.static_draws{
+            let slot=&self.scenery.slots[key];
+            split_draw(DrawSpan{scenery:true,own:false,base:slot.base,indices:slot.indices.clone(),instances:range.clone()},
+                &scene.instances,&mut self.opaque,&mut self.glass);
+        }
+        if !self.glass.is_empty() && self.alpha.is_none(){
+            let pipeline=pipeline_for(&self.device,self.config.format,self.lit.is_some(),true);
+            let group=make_group(&self.device,&pipeline,&self.textures,&self.camera,&self.bones,&self.high.bank,
+                self.lit.as_ref().map(|l|(&l.maps,&l.eye,&l.cube)));
+            self.alpha=Some((pipeline,group));
+        }
         if scene.indices.is_empty() && scene.static_draws.is_empty() { return; }
         let transforms:&[u8]=bytemuck::cast_slice(&scene.instances);
         if self.instances.size()<transforms.len() as u64 {
@@ -300,7 +332,9 @@ impl Gpu {
         self.cpu_scene=Some(scene);
     }
 
-    pub fn replace(&mut self, data: &[Vertex]) {self.lit=None;self.scenery=Scenery::default();self.replace_from(data,&[]);}
+    pub fn replace(&mut self, data: &[Vertex]) {self.lit=None;self.alpha=None;self.opaque.clear();self.glass.clear();
+        if self.high.bank.width()>1{self.high=High::new(&self.device,1,2);self.group=make_group(&self.device,&self.pipeline,&self.textures,&self.camera,&self.bones,&self.high.bank,None);}
+        self.scenery=Scenery::default();self.replace_from(data,&[]);}
     fn replace_from(&mut self,data:&[Vertex],mut old:&[u8]) {
         self.travel.clear();
         self.cpu_scene=None;
@@ -415,14 +449,31 @@ impl Gpu {
             self.spheres.get_or_insert_with(||crate::sphere::Spheres::new(&self.device,self.config.format))
                 .prepare(&self.device,size,self.config.format)
         };
-        if let Some(lit)=&self.lit {
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        if let Some(scene)=&self.cpu_scene {
+            let worn=&self.worn;
+            let z=|span:&DrawSpan|{
+                let i=span.instances.start as usize;
+                let item=worn.get(i-1).unwrap_or(&scene.instances[i]);
+                (matrix*Vec3::from_slice(&item[0]).extend(1.)).w
+            };
+            self.glass.sort_unstable_by(|a,b|z(b).total_cmp(&z(a)).then(a.instances.start.cmp(&b.instances.start)));
+        }
+        if let (Some(lit),Some(scene))=(&mut self.lit,&self.cpu_scene) {
+            let mut lights=scene.light_data;
+            if let Some(probe)=&mut lit.probe{
+                if effects.is_empty(){
+                    probe.capture(&mut encoder,&self.queue,&lit.cube,&self.pipeline,&self.scenery,&self.instances,&self.opaque,scene);
+                }else{probe.face=0;}
+                if probe.face<6{lights[1][2]=0.;}
+            }
+            self.queue.write_buffer(&lit.eye,16,bytemuck::cast_slice(&lights));
             // Perspective projects the eye to (0,0,z,0), including reversed depth.
             let p=matrix.inverse()*glam::Vec4::Z;
             let origin=if p.w.abs()>1e-6 {p/p.w}else{glam::Vec4::ZERO};
             self.queue.write_buffer(&lit.eye,0,bytemuck::cast_slice(&origin.to_array()));
         }
         self.queue.write_buffer(&self.camera, 0, bytemuck::cast_slice(&matrix.to_cols_array()));
-        let mut encoder = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
                 label: None,
@@ -449,19 +500,29 @@ impl Gpu {
             }
             pass.set_vertex_buffer(0, self.vertices.slice(..));
             pass.set_vertex_buffer(1,self.instances.slice(..));
-            if let Some(draws) = &self.indexed {
-                if let Some(buffer) = &self.indices {
-                    pass.set_index_buffer(buffer.slice(..),w::IndexFormat::Uint32);
-                    for (indices,instances,own) in draws {
-                        if !(first && *own) { pass.draw_indexed(indices.clone(),0,instances.clone()); }
+            if self.indexed.is_some() {
+                let mut bound=None;
+                for (transparent,list) in [(false,&self.opaque),(true,&self.glass)]{
+                    if transparent {
+                        let Some((pipeline,group))=&self.alpha else{continue};
+                        pass.set_pipeline(pipeline);
+                        pass.set_bind_group(0,group,&[]);
                     }
-                }
-                if let (Some(scene),Some((vb,ib)))=(&self.cpu_scene,&self.scenery.buffers) {
-                    pass.set_vertex_buffer(0,vb.slice(..));
-                    pass.set_index_buffer(ib.slice(..),w::IndexFormat::Uint32);
-                    for (key,instances) in &scene.static_draws {
-                        let slot=&self.scenery.slots[key];
-                        pass.draw_indexed(slot.indices.clone(),slot.base,instances.clone());
+                    for draw in list{
+                        if first && draw.own{continue}
+                        if bound!=Some(draw.scenery){
+                            let (vb,ib)=if draw.scenery{
+                                let Some((v,i))=&self.scenery.buffers else{continue};
+                                (v,i)
+                            }else{
+                                let Some(i)=&self.indices else{continue};
+                                (&self.vertices,i)
+                            };
+                            pass.set_vertex_buffer(0,vb.slice(..));
+                            pass.set_index_buffer(ib.slice(..),w::IndexFormat::Uint32);
+                            bound=Some(draw.scenery);
+                        }
+                        pass.draw_indexed(draw.indices.clone(),draw.base,draw.instances.clone());
                     }
                 }
             } else { pass.draw(0..self.count, 0..1); }
@@ -490,7 +551,7 @@ fn instance_buffer(device:&w::Device,n:usize)->w::Buffer {
     })
 }
 
-fn pipeline_for(device:&w::Device,format:w::TextureFormat,lit:bool)->w::RenderPipeline {
+fn pipeline_for(device:&w::Device,format:w::TextureFormat,lit:bool,blend:bool)->w::RenderPipeline {
         let shader = if lit {
             device.create_shader_module(w::ShaderModuleDescriptor {
                 label:Some("Experimental lighting"),
@@ -518,12 +579,13 @@ fn pipeline_for(device:&w::Device,format:w::TextureFormat,lit:bool)->w::RenderPi
             },
             fragment: Some(w::FragmentState {
                 module: &shader, entry_point: Some(if lit {"fs_lit"}else{"fs"}), compilation_options: Default::default(),
-                targets: &[Some(format.into())],
+                targets: &[Some(w::ColorTargetState{format,
+                    blend:blend.then_some(w::BlendState::ALPHA_BLENDING),write_mask:w::ColorWrites::ALL})],
             }),
             primitive: Default::default(),
             depth_stencil: Some(w::DepthStencilState {
                 format: w::TextureFormat::Depth16Unorm,
-                depth_write_enabled: true, depth_compare: w::CompareFunction::Greater,
+                depth_write_enabled: !blend, depth_compare: w::CompareFunction::Greater,
                 stencil: Default::default(), bias: Default::default(),
             }),
             multisample: Default::default(), multiview: None, cache: None,
@@ -531,7 +593,7 @@ fn pipeline_for(device:&w::Device,format:w::TextureFormat,lit:bool)->w::RenderPi
 }
 
 fn make_group(device:&w::Device,pipeline:&w::RenderPipeline,textures:&[w::Texture;2],
-              camera:&w::Buffer,bones:&w::Buffer,extra:Option<(&w::Texture,&w::Buffer)>)->w::BindGroup {
+              camera:&w::Buffer,bones:&w::Buffer,high:&w::Texture,extra:Option<(&w::Texture,&w::Buffer,&w::Texture)>)->w::BindGroup {
         let view = textures[0].create_view(&w::TextureViewDescriptor {
             dimension:Some(w::TextureViewDimension::D2Array),..Default::default()
         });
@@ -543,7 +605,13 @@ fn make_group(device:&w::Device,pipeline:&w::RenderPipeline,textures:&[w::Textur
             mag_filter:w::FilterMode::Linear,min_filter:w::FilterMode::Linear,mipmap_filter:w::FilterMode::Linear,
             ..Default::default()
         });
-        let detail_view=extra.map(|(tex,_)|tex.create_view(&w::TextureViewDescriptor {
+        let avatar_view=high.create_view(&w::TextureViewDescriptor{
+            dimension:Some(w::TextureViewDimension::D2Array),..Default::default()
+        });
+        let cube_view=extra.map(|(_,_,tex)|tex.create_view(&w::TextureViewDescriptor{
+            dimension:Some(w::TextureViewDimension::Cube),..Default::default()
+        }));
+        let detail_view=extra.map(|(tex,_,_)|tex.create_view(&w::TextureViewDescriptor {
             dimension:Some(w::TextureViewDimension::D2Array),..Default::default()
         }));
         let mut entries=vec![w::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() },
@@ -551,7 +619,9 @@ fn make_group(device:&w::Device,pipeline:&w::RenderPipeline,textures:&[w::Textur
                 w::BindGroupEntry { binding:2,resource:w::BindingResource::Sampler(&sampler) },
                 w::BindGroupEntry { binding:3,resource:bones.as_entire_binding() },
                 w::BindGroupEntry { binding:4,resource:w::BindingResource::TextureView(&overflow) }];
-        if let (Some(v),Some((_,eye)))=(&detail_view,extra) {
+        entries.push(w::BindGroupEntry{binding:7,resource:w::BindingResource::TextureView(&avatar_view)});
+        if let (Some(v),Some((_,eye,_)),Some(cube))=(&detail_view,extra,&cube_view) {
+            entries.push(w::BindGroupEntry{binding:8,resource:w::BindingResource::TextureView(cube)});
             entries.push(w::BindGroupEntry{binding:5,resource:w::BindingResource::TextureView(v)});
             entries.push(w::BindGroupEntry{binding:6,resource:eye.as_entire_binding()});
         }
@@ -560,7 +630,119 @@ fn make_group(device:&w::Device,pipeline:&w::RenderPipeline,textures:&[w::Textur
         })
 }
 
+// Layers >=512 belong to the opt-in avatar pool. Keep a tiny valid binding
+// even with no upgrades so that changing scope never changes the mesh layout.
+struct High{
+    bank:w::Texture,
+    uploaded:Vec<std::sync::Weak<Pixels>>,
+}
+impl High{
+    fn new(device:&w::Device,size:u32,count:u32)->Self{
+        let bank=device.create_texture(&w::TextureDescriptor{
+            label:Some("Avatar upgrades"),size:w::Extent3d{width:size,height:size,depth_or_array_layers:count},
+            mip_level_count:size.ilog2()+1,sample_count:1,dimension:w::TextureDimension::D2,
+            format:w::TextureFormat::Rgba8UnormSrgb,
+            usage:w::TextureUsages::COPY_DST|w::TextureUsages::TEXTURE_BINDING,view_formats:&[],
+        });
+        Self{bank,uploaded:vec![std::sync::Weak::new();count as usize]}
+    }
+    fn update(&mut self,queue:&w::Queue,used:&crate::surface::Used){
+        for (&slot,p) in &used.high{
+            let last=&mut self.uploaded[slot as usize];
+            if last.ptr_eq(&Arc::downgrade(p)){continue}
+            for (level,data) in p.0.iter().enumerate(){
+                let edge=used.size>>level;
+                queue.write_texture(w::TexelCopyTextureInfo{
+                    texture:&self.bank,mip_level:level as u32,origin:w::Origin3d{x:0,y:0,z:slot},
+                    aspect:w::TextureAspect::All,
+                },data,w::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(edge*4),rows_per_image:Some(edge)},
+                w::Extent3d{width:edge,height:edge,depth_or_array_layers:1});
+            }
+            *last=Arc::downgrade(p);
+        }
+    }
+}
+
+#[derive(Clone)]
+struct DrawSpan{
+    scenery:bool,own:bool,indices:std::ops::Range<u32>,base:i32,instances:std::ops::Range<u32>,
+}
+
+fn split_draw(span:DrawSpan,instances:&[crate::world::Instance],solid:&mut Vec<DrawSpan>,glass:&mut Vec<DrawSpan>){
+    let mut start=span.instances.start;
+    for i in span.instances.clone(){
+        if instances[i as usize][3][3]<0.{
+            if start<i{solid.push(DrawSpan{instances:start..i,..span.clone()});}
+            glass.push(DrawSpan{instances:i..i+1,..span.clone()});
+            start=i+1;
+        }
+    }
+    if start<span.instances.end{solid.push(DrawSpan{instances:start..span.instances.end,..span});}
+}
+
+// One face per update, looking outward from the avatar, never sampling the
+// render target itself. Match WebGPU's +X,-X,+Y,-Y,+Z,-Z cube convention.
+struct Probe{
+    group:w::BindGroup,camera:w::Buffer,depth:w::TextureView,face:u32,last:Option<Instant>,
+}
+impl Probe{
+    fn new(device:&w::Device,pipeline:&w::RenderPipeline,textures:&[w::Texture;2],bones:&w::Buffer,high:&w::Texture)->Self{
+        let camera=device.create_buffer(&w::BufferDescriptor{
+            label:Some("Probe camera"),size:64,mapped_at_creation:false,
+            usage:w::BufferUsages::UNIFORM|w::BufferUsages::COPY_DST,
+        });
+        let group=make_group(device,pipeline,textures,&camera,bones,high,None);
+        let depth=device.create_texture(&w::TextureDescriptor{
+            label:Some("Probe depth"),size:w::Extent3d{width:128,height:128,depth_or_array_layers:1},
+            mip_level_count:1,sample_count:1,dimension:w::TextureDimension::D2,
+            format:w::TextureFormat::Depth16Unorm,usage:w::TextureUsages::RENDER_ATTACHMENT,view_formats:&[],
+        }).create_view(&Default::default());
+        Self{group,camera,depth,face:0,last:None}
+    }
+
+    fn capture(&mut self,encoder:&mut w::CommandEncoder,queue:&w::Queue,cube:&w::Texture,
+        pipeline:&w::RenderPipeline,scenery:&Scenery,instances:&w::Buffer,draws:&[DrawSpan],scene:&Batch){
+        if self.last.is_some_and(|t|t.elapsed().as_millis()<65){return}
+        let Some((vb,ib))=&scenery.buffers else{return};
+        let face=self.face%6;
+        let (dir,up)=[(Vec3::X,Vec3::Y),(-Vec3::X,Vec3::Y),(Vec3::Y,-Vec3::Z),
+            (-Vec3::Y,Vec3::Z),(Vec3::Z,Vec3::Y),(-Vec3::Z,Vec3::Y)][face as usize];
+        let mut projection=Mat4::perspective_infinite_reverse_rh(std::f32::consts::FRAC_PI_2,1.,0.08);
+        projection.x_axis.x *= -1.;
+        let matrix=projection*Mat4::look_to_rh(Vec3::ZERO,dir,up);
+        queue.write_buffer(&self.camera,0,bytemuck::cast_slice(&matrix.to_cols_array()));
+        let target=cube.create_view(&w::TextureViewDescriptor{
+            dimension:Some(w::TextureViewDimension::D2),base_array_layer:face,array_layer_count:Some(1),..Default::default()
+        });
+        let mut pass=encoder.begin_render_pass(&w::RenderPassDescriptor{
+            label:Some("Room capture"),timestamp_writes:None,occlusion_query_set:None,
+            color_attachments:&[Some(w::RenderPassColorAttachment{view:&target,resolve_target:None,
+                ops:w::Operations{load:w::LoadOp::Clear(w::Color{r:0.08,g:0.12,b:0.21,a:1.}),store:w::StoreOp::Store}})],
+            depth_stencil_attachment:Some(w::RenderPassDepthStencilAttachment{view:&self.depth,stencil_ops:None,
+                depth_ops:Some(w::Operations{load:w::LoadOp::Clear(0.),store:w::StoreOp::Discard})}),
+        });
+        pass.set_pipeline(pipeline);pass.set_bind_group(0,&self.group,&[]);
+        pass.set_vertex_buffer(0,vb.slice(..));pass.set_vertex_buffer(1,instances.slice(..));
+        pass.set_index_buffer(ib.slice(..),w::IndexFormat::Uint32);
+        let right=dir.cross(up);
+        for draw in draws.iter().filter(|d|d.scenery){
+            let visible=draw.instances.clone().any(|i|{
+                let item=&scene.instances[i as usize];
+                let p=Vec3::from_slice(&item[0]);
+                let radius=Vec3::from_slice(&item[2]).length()*0.5;
+                let z=p.dot(dir);
+                z+radius>0. && z-radius<48. && p.dot(up).abs().max(p.dot(right).abs())<=z+radius*1.415
+            });
+            if visible{pass.draw_indexed(draw.indices.clone(),draw.base,draw.instances.clone());}
+        }
+        self.face=self.face.wrapping_add(1);
+        self.last=Some(Instant::now());
+    }
+}
+
 struct Lit {
+    cube:w::Texture,
+    probe:Option<Probe>,
     pipeline:w::RenderPipeline,group:w::BindGroup,maps:w::Texture,eye:w::Buffer,data:w::Buffer,
     uploaded:Vec<std::sync::Weak<Pixels>>,
 }
@@ -573,9 +755,9 @@ impl Lit {
         })
     }
 
-    fn new(device:&w::Device,format:w::TextureFormat,textures:&[w::Texture;2],camera:&w::Buffer,bones:&w::Buffer)->Self {
+    fn new(device:&w::Device,format:w::TextureFormat,textures:&[w::Texture;2],camera:&w::Buffer,bones:&w::Buffer,high:&w::Texture)->Self {
         use crate::surface::DETAILS;
-        let pipeline=pipeline_for(device,format,true);
+        let pipeline=pipeline_for(device,format,true,false);
         let maps=device.create_texture(&w::TextureDescriptor {
             label:Some("Linear material maps"),
             size:w::Extent3d{width:SIDE/2,height:SIDE/2,depth_or_array_layers:DETAILS as u32},
@@ -584,11 +766,16 @@ impl Lit {
             usage:w::TextureUsages::COPY_DST|w::TextureUsages::TEXTURE_BINDING,view_formats:&[],
         });
         let eye=device.create_buffer(&w::BufferDescriptor{
-            label:Some("Camera origin"),size:16,mapped_at_creation:false,
+            label:Some("Lighting"),size:320,mapped_at_creation:false,
             usage:w::BufferUsages::UNIFORM|w::BufferUsages::COPY_DST,
         });
-        let group=make_group(device,&pipeline,textures,camera,bones,Some((&maps,&eye)));
-        Self{pipeline,group,maps,eye,data:Self::buffer(device,160),uploaded:vec![std::sync::Weak::new();DETAILS]}
+        let cube=device.create_texture(&w::TextureDescriptor{
+            label:Some("Room reflection"),size:w::Extent3d{width:128,height:128,depth_or_array_layers:6},
+            mip_level_count:1,sample_count:1,dimension:w::TextureDimension::D2,format,
+            usage:w::TextureUsages::RENDER_ATTACHMENT|w::TextureUsages::TEXTURE_BINDING,view_formats:&[],
+        });
+        let group=make_group(device,&pipeline,textures,camera,bones,high,Some((&maps,&eye,&cube)));
+        Self{pipeline,group,maps,eye,cube,probe:None,data:Self::buffer(device,160),uploaded:vec![std::sync::Weak::new();DETAILS]}
     }
 
     fn update(&mut self,device:&w::Device,queue:&w::Queue,scene:&crate::world::Batch){
@@ -611,8 +798,8 @@ impl Lit {
     }
 }
 
-fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,w::Buffer,[w::Texture;2],w::BindGroup,w::Buffer) {
-        let pipeline=pipeline_for(device,format,false);
+fn colour_pass(device:&w::Device,format:w::TextureFormat,high:&w::Texture) -> (w::RenderPipeline,w::Buffer,[w::Texture;2],w::BindGroup,w::Buffer) {
+        let pipeline=pipeline_for(device,format,false,false);
         let camera = device.create_buffer(&w::BufferDescriptor {
             label: Some("Camera"), size: 64, mapped_at_creation: false,
             usage: w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
@@ -629,7 +816,7 @@ fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,
             label:Some("Avatar joint palettes"),size:(crate::motion::MAX_MATRICES*64) as u64,
             usage:w::BufferUsages::STORAGE|w::BufferUsages::COPY_DST,mapped_at_creation:false,
         });
-        let group=make_group(device,&pipeline,&textures,&camera,&bones,None);
+        let group=make_group(device,&pipeline,&textures,&camera,&bones,high,None);
         (pipeline,camera,textures,group,bones)
 }
 
@@ -651,7 +838,8 @@ fn readback(lighting:bool) {
         required_limits:w::Limits {max_storage_buffers_per_shader_stage:1,..w::Limits::downlevel_defaults().using_resolution(adapter.limits())},..Default::default()
     },None)).unwrap();
     let format=w::TextureFormat::Rgba8UnormSrgb;
-    let (pipeline,camera,textures,group,bones)=colour_pass(&device,format);
+    let high=High::new(&device,1,2);
+    let (pipeline,camera,textures,group,bones)=colour_pass(&device,format,&high.bank);
     // Four different nonzero indices, packed bytes and a nonzero palette base.
     for (j,x) in [(1,0.),(3,1.),(9,2.),(17,3.)] {
         queue.write_buffer(&bones,(j+1)*64,bytemuck::cast_slice(&glam::Mat4::from_translation(glam::Vec3::X*x).to_cols_array()));
@@ -689,14 +877,18 @@ fn readback(lighting:bool) {
     let buffer=device.create_buffer_init(&w::util::BufferInitDescriptor {
         label:None,contents:bytemuck::cast_slice(&vertices),usage:w::BufferUsages::VERTEX,
     });
-    let instances=instance_buffer(&device,2);
+    let instances=instance_buffer(&device,3);
     let live:crate::world::Instance=[[0.,0.,0.,2.],[0.,0.,0.,1.],[1.,1.,1.,259.],[1.,1.,1.,0.25],
         [1.,0.,0.,1.],[0.,1.,0.,18.]];
     let mut left=crate::world::Instance::default();
     let lit=lighting.then(||{
-        let lit=Lit::new(&device,format,&textures,&camera,&bones);
+        let lit=Lit::new(&device,format,&textures,&camera,&bones,&high.bank);
+        queue.write_buffer(&lit.eye,32,bytemuck::cast_slice(&[1f32,1.,0.,0.]));
         left=[[0.,0.,0.,1.],[0.,0.,0.,1.],[1.,1.,1.,0.],[0.,0.,0.,0.25],[0.;4],[0.;4]];
-        let mut data=[crate::surface::Lighting::default();2];
+        let mut data=[crate::surface::Lighting::default();3];
+        // Also validate the separate transparent material vertex stream.
+        let mut lit=lit;
+        lit.data=Lit::buffer(&device,240);
         // First layer of the linear bank drives green emission on the left.
         data[0][3][3]=4096.;
         data[0][4]=[0.,1.,65280.,0.];
@@ -708,7 +900,13 @@ fn readback(lighting:bool) {
         w::Extent3d{width:SIDE/2,height:SIDE/2,depth_or_array_layers:1});
         lit
     });
-    queue.write_buffer(&instances,0,bytemuck::cast_slice(&[left,live]));
+    let blend=pipeline_for(&device,format,lighting,true);
+    let blend_group=make_group(&device,&blend,&textures,&camera,&bones,&high.bank,lit.as_ref().map(|l|(&l.maps,&l.eye,&l.cube)));
+    queue.write_texture(high.bank.as_image_copy(),&[255,0,0,255],
+        w::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(4),rows_per_image:Some(1)},
+        w::Extent3d{width:1,height:1,depth_or_array_layers:1});
+    let glass:crate::world::Instance=[[0.,0.,0.1,6.],[0.,0.,0.,1.],[1.,1.,1.,512.],[1.,1.,1.,-0.5],[1.,0.,0.,0.],[0.,1.,0.,0.]];
+    queue.write_buffer(&instances,0,bytemuck::cast_slice(&[left,live,glass]));
     let size=w::Extent3d{width:4,height:4,depth_or_array_layers:1};
     let image=|format,usage| device.create_texture(&w::TextureDescriptor {
         label:None,size,mip_level_count:1,sample_count:1,dimension:w::TextureDimension::D2,
@@ -722,6 +920,12 @@ fn readback(lighting:bool) {
         label:None,size:1024,usage:w::BufferUsages::COPY_DST|w::BufferUsages::MAP_READ,mapped_at_creation:false,
     });
     let mut encoder=device.create_command_encoder(&Default::default());
+    if let Some(lit)=&lit{
+        let mut probe=Probe::new(&device,&pipeline,&textures,&bones,&high.bank);
+        pool.sync(&device,&queue,&snapshot);
+        probe.capture(&mut encoder,&queue,&lit.cube,&pipeline,&pool,&instances,&[],&snapshot);
+        assert_eq!(probe.face,1);
+    }
     {
         let mut pass=encoder.begin_render_pass(&w::RenderPassDescriptor {
             label:None,timestamp_writes:None,occlusion_query_set:None,
@@ -746,6 +950,9 @@ fn readback(lighting:bool) {
         pass.draw(0..3,0..1);
         pass.set_scissor_rect(2,0,2,4);
         pass.draw(3..6,1..2);
+        pass.set_pipeline(&blend);pass.set_bind_group(0,&blend_group,&[]);
+        pass.set_scissor_rect(1,0,1,1);
+        pass.draw(0..3,2..3);
     }
     // Only the bottom-left sample is within this red vision sphere.
     let effect=crate::sphere::SphereEffect{origin:Vec3::new(-0.75,-0.75,0.5),mode:0,extend:2,
@@ -762,6 +969,8 @@ fn readback(lighting:bool) {
     rx.recv().unwrap().unwrap();
     let pixels=output.slice(..).get_mapped_range();
     // The translated triangle starts at clip x=0.5, between columns two and three.
+    // Alpha blend in linear space: 50% green is ~188 sRGB.
+    assert!(pixels[5].abs_diff(188)<=3 && pixels[4]>180,"blend {:?}",&pixels[4..8]);
     assert_eq!(&pixels[8..12],&[0,0,0,255]);
     assert_eq!(&pixels[..4],if lighting {&[0,255,0,255]}else{&[255;4]});
     assert_eq!(&pixels[768..772],&[255,0,0,255]);

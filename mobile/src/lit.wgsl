@@ -1,6 +1,14 @@
 // Experimental forward pass. Shares the base shader's palette and rotation.
 @group(0) @binding(5) var details: texture_2d_array<f32>;
-@group(0) @binding(6) var<uniform> eye: vec4<f32>;
+struct Lights {
+    eye:vec4<f32>,
+    sun:vec4<f32>,
+    factors:vec4<f32>,
+    lamps:array<vec4<f32>,16>,
+    probe:vec4<f32>,
+}
+@group(0) @binding(6) var<uniform> lights: Lights;
+@group(0) @binding(8) var room: texture_cube<f32>;
 
 struct LitVertex {
     @builtin(position) clip: vec4<f32>,
@@ -34,16 +42,17 @@ fn unit(v:vec3<f32>) -> vec3<f32> {
               @location(15) factors: vec4<f32>) -> LitVertex {
     let posed = deform(position,colour,joints,weights,u.w,v.w);
     let world = offset.xyz + rotate(q,posed.p * scale.xyz);
-    let uv = vec3<f32>(uv0,1.0);
+    let st = face_st(uv0,position,colour,scale.xyz,offset.w);
+    let uv = vec3<f32>(st,1.0);
     var out: LitVertex;
     out.world = world;
     out.clip = view_projection * vec4<f32>(world,1.0);
     out.normal = unit(rotate(q,posed.n / scale.xyz));
     out.uv = vec2<f32>(dot(u.xyz,uv),dot(v.xyz,uv));
     out.tint = tint;
-    out.layers = vec3<u32>(u32(scale.w),u32(offset.w),u32(angles.w));
-    out.maps = vec4<f32>(coord(uv0,normal_tr,angles.x),coord(uv0,mr_tr,angles.y));
-    out.glow = coord(uv0,glow_tr,angles.z);
+    out.layers = vec3<u32>(u32(scale.w),u32(offset.w)&3u,u32(angles.w));
+    out.maps = vec4<f32>(coord(st,normal_tr,angles.x),coord(st,mr_tr,angles.y));
+    out.glow = coord(st,glow_tr,angles.z);
     out.factors = factors;
     return out;
 }
@@ -58,15 +67,11 @@ fn unit(v:vec3<f32>) -> vec3<f32> {
     let ex = dpdx(in.glow);
     let ey = dpdy(in.glow);
     let layer = i32(in.layers.x);
-    var pixel = vec4<f32>(1.0);
-    if layer >= 256 {
-        pixel = textureSampleGrad(overflow_maps, filtering, in.uv, layer-256, dx, dy);
-    } else if layer != 0 {
-        pixel = textureSampleGrad(textures, filtering, in.uv, layer, dx, dy);
-    }
+    let pixel = sample_base(layer,in.uv,dx,dy);
+    let alpha = opacity(pixel.a,in.tint.w);
     if layer != 0 && pixel.a < in.tint.w { discard; }
     let base = pixel.rgb * in.tint.rgb;
-    if in.layers.y == 2u { return vec4<f32>(base,1.0); }
+    if in.layers.y == 2u { return vec4<f32>(base,alpha); }
 
     let ids = in.layers.z;
     let bump = i32(ids & 63u);
@@ -92,13 +97,30 @@ fn unit(v:vec3<f32>) -> vec3<f32> {
         let e = textureSampleGrad(details,filtering,in.glow,glow-1,ex,ey).rgb;
         emission *= e*e;
     }
-    let sun = vec3<f32>(-0.45,-0.60,0.66);
-    let half_dir = unit(sun + unit(eye.xyz-in.world));
-    let direct = max(dot(n,sun),0.0);
+    let sun = lights.sun.xyz;
+    let half_dir = unit(sun + unit(lights.eye.xyz-in.world));
+    let direct = max(dot(n,sun),0.0)*lights.sun.w;
     let ambient = mix(vec3<f32>(0.34,0.32,0.31),vec3<f32>(0.58,0.61,0.66),0.5+0.5*n.z);
     let smoothness = 1.0-clamp(surface.y,0.0,1.0);
     let shine = pow(max(dot(n,half_dir),0.0),4.0+96.0*smoothness*smoothness);
     let specular = mix(vec3<f32>(0.04),base,surface.x);
-    let diffuse = base*(ambient+direct*0.54)*(1.0-0.35*surface.x);
-    return vec4<f32>(diffuse+specular*shine*direct*(0.3+2.7*smoothness)+emission,1.0);
+    var irradiance = ambient*lights.factors.x + direct*0.54;
+    for(var i=0u; i<u32(lights.factors.w); i++){
+        let pos = lights.lamps[2u*i];
+        let lamp = lights.lamps[2u*i+1u];
+        let delta = pos.xyz-in.world;
+        let fall = max(1.0-length(delta)/pos.w,0.0);
+        irradiance += lamp.rgb*lamp.a*fall*fall*max(dot(n,unit(delta)),0.0);
+    }
+    let diffuse = base*irradiance*(1.0-0.35*surface.x);
+    var result = diffuse+specular*shine*direct*(0.3+2.7*smoothness)+emission*lights.factors.y;
+    if lights.factors.z>0.0 && smoothness>0.22 {
+        let v = unit(lights.eye.xyz-in.world);
+        let ray = reflect(-v,n);
+        let reflected = textureSampleLevel(room,filtering,ray,0.0).rgb;
+        let fresnel = specular + (vec3<f32>(1.0)-specular)*pow(1.0-clamp(dot(n,v),0.0,1.0),5.0);
+        let weight = lights.factors.z*smoothness*smoothness;
+        result = result*(1.0-weight*surface.x*0.6)+reflected*fresnel*weight;
+    }
+    return vec4<f32>(result,alpha);
 }

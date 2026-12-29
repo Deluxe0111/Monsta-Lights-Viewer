@@ -5,6 +5,32 @@
 
 @group(0) @binding(3) var<storage,read> bones: array<mat4x4<f32>>;
 
+@group(0) @binding(7) var avatars: texture_2d_array<f32>;
+
+// Match desktop planarProjection before applying the face's UV transform.
+fn face_st(uv:vec2<f32>, pos:vec3<f32>, normal:vec3<f32>, scale:vec3<f32>, flags:f32)->vec2<f32> {
+    if flags < 4.0 { return uv; }
+    let n = normal * inverseSqrt(max(dot(normal,normal),1e-16));
+    var b = vec3<f32>(1.0,0.0,0.0);
+    if abs(n.x) >= 0.5 {
+        b = vec3<f32>(0.0,sign(n.x),0.0);
+    } else if n.y > 0.0 { b = -b; }
+    let p = pos * abs(scale);
+    return vec2<f32>(0.5+2.0*dot(b,p),0.5-2.0*dot(cross(b,n),p));
+}
+
+fn sample_base(layer:i32,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->vec4<f32>{
+    if layer >= 512 {return textureSampleGrad(avatars,filtering,uv,layer-512,dx,dy);}
+    if layer >= 256 {return textureSampleGrad(overflow_maps,filtering,uv,layer-256,dx,dy);}
+    if layer != 0 {return textureSampleGrad(textures,filtering,uv,layer,dx,dy);}
+    return vec4<f32>(1.0);
+}
+
+fn opacity(pixel:f32,cutoff:f32)->f32{
+    if cutoff<0.0 {return -cutoff*pixel;}
+    return 1.0;
+}
+
 struct Varying {
     @builtin(position) clip: vec4<f32>,
     @location(0) colour: vec3<f32>,
@@ -60,8 +86,8 @@ fn deform(position:vec3<f32>,colour:vec3<f32>,joints:vec4<u32>,weights:vec4<f32>
         out.clip = view_projection * vec4<f32>(world,1.0);
         let n = normal * inverseSqrt(max(dot(normal,normal),0.0000000001));
         let light = 0.48 + 0.43 * max(dot(n,vec3<f32>(-0.45,-0.6,0.66)),0.0) + 0.09*n.z;
-        out.colour = tint.rgb * select(light,1.0,offset.w > 1.5);
-        let uv = vec3<f32>(uv0,1.0);
+        out.colour = tint.rgb * select(light,1.0,(u32(offset.w) & 3u) == 2u);
+        let uv = vec3<f32>(face_st(uv0,position,colour,scale.xyz,offset.w),1.0);
         out.uv = vec2<f32>(dot(u.xyz,uv),dot(v.xyz,uv));
         out.layer = i32(scale.w);
         out.cutoff = tint.w;
@@ -72,13 +98,8 @@ fn deform(position:vec3<f32>,colour:vec3<f32>,joints:vec4<u32>,weights:vec4<f32>
 @fragment fn fs(in: Varying) -> @location(0) vec4<f32> {
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
-    var pixel = vec4<f32>(1.0);
-    if in.layer >= 256 {
-        pixel = textureSampleGrad(overflow_maps, filtering, in.uv, in.layer-256, dx, dy);
-    } else if in.layer != 0 {
-        pixel = textureSampleGrad(textures, filtering, in.uv, in.layer, dx, dy);
-    }
+    let pixel = sample_base(in.layer,in.uv,dx,dy);
     if (in.layer != 0 && pixel.a < in.cutoff) { discard; }
     let base = select(pixel.rgb, vec3<f32>(1.0), in.layer == 0);
-    return vec4<f32>(in.colour * base, 1.0);
+    return vec4<f32>(in.colour * base, opacity(pixel.a,in.cutoff));
 }

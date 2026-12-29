@@ -44,10 +44,10 @@ fn expand(src:&[u8]) -> [u8;4] {
     }
 }
 
-fn pyramid(image:DecodedImage) -> Option<Pixels> {
+fn pyramid(image:DecodedImage,target:u32) -> Option<Pixels> {
     let (w,h,n)=(image.width as usize,image.height as usize,image.components as usize);
     if w==0 || h==0 || n==0 || w>4096 || h>4096 || image.data.len()<w*h*n { return None; }
-    let mut side=SIDE as usize;
+    let mut side=target as usize;
     let mut base=Vec::with_capacity(side*side*4);
     for y in 0..side {
         let row=((2*y+1)*h/(2*side))*w;
@@ -76,21 +76,22 @@ fn pyramid(image:DecodedImage) -> Option<Pixels> {
     Some(Pixels(levels))
 }
 
-fn decode(data:&[u8],preview:bool) -> Option<Pixels> {
+fn decode(data:&[u8],preview:bool)->Option<Pixels>{decode_to(data,if preview{128}else{SIDE},SIDE)}
+fn decode_to(data:&[u8],target:u32,size:u32)->Option<Pixels>{
     let info=aurora_assets::j2k_info(data)?;
     let edge=info.width.max(info.height);
     if edge==0 || edge>4096 { return None; }
-    let target=if preview {128} else {SIDE};
-    let discard=((edge as f32/target as f32).log2().ceil().max(0.) as u8).min(5).min(info.levels);
+    if size>SIDE && edge<=SIDE{return None}
+    let discard=((edge as f32/target as f32).log2().floor().max(0.) as u8).min(5).min(info.levels);
     let image=aurora_assets::decode_j2k(data,discard).ok()?;
-    pyramid(image)
+    pyramid(image,size)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Key { Material(Uuid), Texture(Uuid), Detail(Uuid) }
+enum Key { Material(Uuid), Texture(Uuid), Detail(Uuid), High(Uuid,u32) }
 impl Key {
     fn disk(self)->String {match self{
-        Key::Texture(id)|Key::Detail(id)=>format!("texture-{id}"),
+        Key::Texture(id)|Key::Detail(id)|Key::High(id,_)=>format!("texture-{id}"),
         Key::Material(id)=>format!("material-{id}"),
     }}
 }
@@ -102,6 +103,10 @@ pub type Lighting=[[f32;4];5];
 
 #[derive(Default)]
 pub struct Used {
+    pub high:HashMap<u32,Arc<Pixels>>,
+    pub size:u32,
+    pub count:u32,
+    candidates:HashMap<Uuid,(u8,usize)>,
     pub detail:Vec<Arc<Pixels>>,
     requested:HashMap<Uuid,u32>,
     missing:Vec<Uuid>,
@@ -120,6 +125,11 @@ pub struct Images {
     serial:u64,
     clock:u64,
     materials:HashMap<Uuid,PbrMaterial>,
+    pub friends:HashSet<Uuid>,
+    pub quality:HashMap<Uuid,bool>,
+    upgraded:HashMap<Uuid,(u32,Arc<Pixels>)>,
+    high_size:u32,
+    translucent:HashSet<Uuid>,
     details:HashMap<Uuid,Arc<Pixels>>,
     slots:HashMap<Uuid,(u32,Arc<Pixels>,u64)>,
     reads:crate::disk::Reads,
@@ -132,7 +142,7 @@ pub struct Images {
 impl Default for Images {
     fn default()->Self {
         let (tx,rx)=mpsc::channel();
-        Self {replacement:None,settings:Default::default(),base:None,service:String::new(),bakes:HashMap::new(),fallback:HashSet::new(),serial:1<<63,clock:0,materials:HashMap::new(),details:HashMap::new(),slots:HashMap::new(),
+        Self {replacement:None,settings:Default::default(),base:None,service:String::new(),bakes:HashMap::new(),fallback:HashSet::new(),serial:1<<63,clock:0,materials:HashMap::new(),friends:HashSet::new(),quality:HashMap::new(),upgraded:HashMap::new(),high_size:0,translucent:HashSet::new(),details:HashMap::new(),slots:HashMap::new(),
               reads:Default::default(),jobs:HashMap::new(),retry:HashMap::new(),tx,rx}
     }
 }
@@ -161,14 +171,14 @@ impl Images {
     }
 
     fn bake_url(&self,key:Key)->Option<String> {
-        let Key::Texture(id)=key else { return None };
+        let (Key::Texture(id)|Key::High(id,_))=key else { return None };
         if self.fallback.contains(&id) { return None; }
         let (avatar,name)=self.bakes.get(&id)?;
         Some(format!("{}/texture/{avatar}/{name}/{id}",self.service.trim_end_matches('/')))
     }
 
     fn failed(&mut self,key:Key,bake:bool) {
-        if let Key::Texture(id)=key {
+        if let Key::Texture(id)|Key::High(id,_)=key {
             if bake { self.fallback.insert(id); return; }
         }
         self.retry.insert(key,Instant::now());
@@ -185,6 +195,7 @@ impl Images {
         let join=if base.contains('?') {"&"} else if base.ends_with('/') {"?"} else {"/?"};
         let (kind,id,accept,len,priority)=match key {
             Key::Material(id)=>("material_id",id,"*/*",512*1024,2.5),
+            Key::High(id,_)=>("texture_id",id,"image/x-j2c",MAX_IMAGE,1.0),
             Key::Detail(id)=>("texture_id",id,"image/x-j2c",if start!=0 {MAX_IMAGE} else {PREVIEW},0.5),
             Key::Texture(id)=>("texture_id",id,"image/x-j2c",if start!=0 {MAX_IMAGE} else {PREVIEW},1.5),
         };
@@ -192,7 +203,7 @@ impl Images {
         let bake=source.is_some();
         let url=source.unwrap_or_else(||format!("{base}{join}{kind}={id}"));
         self.serial+=1;
-        if lookup && self.settings.disk!=0 && start==0 && !matches!(key,Key::Texture(id) if self.bakes.contains_key(&id))
+        if lookup && self.settings.disk!=0 && start==0 && !matches!(key,Key::Texture(id)|Key::High(id,_) if self.bakes.contains_key(&id))
             && self.reads.start(key.disk(),self.serial) {
             self.jobs.insert(self.serial,Job{key,prefix,bake});
             return;
@@ -218,7 +229,7 @@ impl Images {
             _=>{ let bake=job.bake; self.jobs.remove(&serial); self.failed(key,bake); return; }
         };
         let persist=self.settings.disk!=0 && r.complete && !partial && !job.bake &&
-            !matches!(key,Key::Texture(id) if self.bakes.contains_key(&id));
+            !matches!(key,Key::Texture(id)|Key::High(id,_) if self.bakes.contains_key(&id));
         self.decode_job(serial,key,bytes,partial,persist,net);
     }
 
@@ -228,6 +239,7 @@ impl Images {
             let mut bytes=bytes;
             let result=match key {
                 Key::Material(_)=>ResultData::Material(aurora_assets::parse_material_asset(&bytes).ok()),
+                Key::High(_,size)=>ResultData::Image(if partial{None}else{decode_to(&bytes,size,size)},Vec::new()),
                 Key::Texture(_)|Key::Detail(_)=>ResultData::Image(decode(&bytes,partial),if partial {std::mem::take(&mut bytes)} else {Vec::new()}),
             };
             if persist && matches!(&result,ResultData::Material(Some(_))|ResultData::Image(Some(_),_)){
@@ -257,6 +269,14 @@ impl Images {
                     if self.materials.len()>=4096 { self.materials.clear(); }
                     self.materials.insert(id,m);
                 }
+                (Key::High(id,size),ResultData::Image(image,_))=>{
+                    if size!=self.high_size{continue}
+                    if let Some(p)=image{
+                        if let Some(slot)=(0..self.capacity()).find(|n|!self.upgraded.values().any(|v|v.0==*n)){
+                            self.upgraded.insert(id,(slot,Arc::new(p)));
+                        }
+                    }else{ self.failed(job.key,false); }
+                }
                 (Key::Texture(id)|Key::Detail(id),ResultData::Image(image,prefix))=>{
                     if let Some(mut p)=image {
                         if matches!(job.key,Key::Detail(_)){
@@ -284,9 +304,14 @@ impl Images {
             else if self.slots.len()<LAYERS-1 { (self.slots.len()+1) as u32 }
             else {
                 let Some((&old,&(n,_,_)))=self.slots.iter().min_by_key(|(_,v)|v.2) else { return };
+                self.translucent.remove(&old);
                 self.slots.remove(&old);
                 n
             };
+        self.translucent.remove(&id);
+        if p.0.first().is_some_and(|data|data.chunks_exact(4).any(|px|(3..=252).contains(&px[3]))){
+            self.translucent.insert(id);
+        }
         // Bank two starts at mip one. Keep the indices aligned for portraits.
         if slot as usize>=BANK && p.0.len()>1 {p.0[0]=Vec::new();}
         self.slots.insert(id,(slot,Arc::new(p),self.clock));
@@ -312,6 +337,71 @@ impl Images {
         if let Some((_,pixels,_))=self.slots.get(&id){return pixels.0.get(2).cloned()}
         if self.jobs.len()<3 {self.request(net,Key::Texture(id),Vec::new());}
         None
+    }
+
+    fn capacity(&self)->u32{
+        let edge=512u32<<self.settings.hd_size;
+        (self.settings.hd_mb as u32*1024*1024/(edge*edge*4*4/3)).min(128)
+    }
+
+    pub fn begin_high(&mut self,used:&mut Used){
+        let size=512u32<<self.settings.hd_size;
+        if self.high_size!=size{self.upgraded.clear();self.high_size=size;}
+        used.count=self.capacity();
+        used.size=size;
+        self.upgraded.retain(|_,(slot,_)|*slot<used.count);
+    }
+
+    fn priority(&self,avatar:Uuid,own:bool)->Option<u8>{
+        if !own && let Some(&on)=self.quality.get(&avatar){return on.then_some(0)}
+        match self.settings.hd_scope{
+            1..=3 if own=>Some(1),
+            2 if self.friends.contains(&avatar)=>Some(2),
+            3=>Some(3),
+            _=>None,
+        }
+    }
+
+    pub fn avatar_map(&self,paint:&mut Paint,avatar:Uuid,own:bool,used:&mut Used){
+        let Some(priority)=self.priority(avatar,own) else{return};
+        let id=paint.id;
+        if paint.layer==0 || self.retry.get(&Key::High(id,used.size)).is_some_and(|t|t.elapsed().as_secs()<300){return}
+        let order=used.candidates.len();
+        let rank=(priority*2+if self.bakes.contains_key(&id){0}else{1},order);
+        used.candidates.entry(id).and_modify(|p|*p=(*p).min(rank)).or_insert(rank);
+        if let Some((slot,p))=self.upgraded.get(&id){
+            used.high.insert(*slot,p.clone());
+            paint.layer=LAYERS as u32+slot;
+        }
+    }
+
+    pub fn finish_high(&mut self,net:&NetClient,used:&Used){
+        let mut list:Vec<_>=used.candidates.iter().collect();
+        list.sort_unstable_by_key(|(_,rank)|**rank);
+        list.truncate(used.count as usize);
+        let wanted:HashSet<_>=list.iter().map(|(id,_)|**id).collect();
+        self.upgraded.retain(|id,_|wanted.contains(id));
+        for (&id,_) in list{
+            if self.jobs.len()+1>=MAX_JOBS.min(self.settings.fetch as usize) ||
+                self.jobs.values().filter(|j|matches!(j.key,Key::High(..))).count()>=2{break}
+            if !self.upgraded.contains_key(&id){self.request(net,Key::High(id,used.size),Vec::new());}
+        }
+    }
+
+    // Negative cutoff encodes straight-alpha opacity for the sorted colour pass.
+    pub fn alpha(&self,paint:&mut Paint,tf:TextureFace){
+        if self.settings.alpha==0{return}
+        if let Some(m)=&paint.material{
+            if matches!(m.alpha_mode,AlphaMode::Blend){
+                let a=m.base_color_factor[3].clamp(0.,1.);
+                paint.hidden=a<0.004 || paint.id==IMG_INVISIBLE;
+                paint.cutoff=-a;
+            }
+        }else if tf.color[3]<0.999 || (self.settings.alpha==2 && self.translucent.contains(&paint.id)){
+            let a=tf.color[3].clamp(0.,1.);
+            paint.hidden=a<0.004 || paint.id==IMG_INVISIBLE;
+            paint.cutoff=-a;
+        }
     }
 
     fn detail(&self,id:Option<Uuid>,used:&mut Used)->u32 {
@@ -422,6 +512,8 @@ impl Images {
             paint.apply_pending(o);
         }
         let mut legacy=Paint::legacy(tf);
+        self.alpha(&mut legacy,tf);
+        self.alpha(&mut paint,tf);
         resolve_bake(&mut legacy,bakes);
         resolve_bake(&mut paint,bakes);
         if !paint.hidden {paint.layer=self.layer(net,paint.id,used);}
@@ -443,7 +535,7 @@ fn resolve_bake(paint:&mut Paint,bakes:Option<&TextureEntry>){
         if let Some((slot,_,_))=BAKES.iter().find(|v|v.2==paint.id) {
             paint.id=bakes.and_then(|te|te.faces.get(*slot)).map(|f|f.texture).unwrap_or_default();
             paint.hidden |= paint.id.is_nil() || paint.id==IMG_DEFAULT_AVATAR;
-            paint.cutoff=paint.cutoff.max(0.5);
+            if paint.cutoff>=0.{paint.cutoff=paint.cutoff.max(0.5);}
         }
         paint.hidden |= paint.id==IMG_INVISIBLE;
 }
@@ -462,6 +554,7 @@ pub struct Paint {
 }
 
 impl Paint {
+    pub fn is_pbr(&self)->bool{self.pbr}
     pub fn legacy(tf:TextureFace)->Self {
         let [r,g,b,a]=tf.color;
         Self {colour:Vec3::new(r,g,b),hidden:a<0.08 || tf.texture==IMG_INVISIBLE,fullbright:tf.bump_shiny_fullbright&32!=0,
@@ -675,4 +768,50 @@ fn material_layers_are_optional_deduplicated_and_separate(){
     for i in 1..80 { images.detail(Some(Uuid::from_u128(i)),&mut used); }
     assert_eq!(used.requested.len(),DETAILS);
     assert!(used.layers.is_empty() && used.wanted.is_empty());
+}
+
+#[test]
+fn upgrades_respect_scope_and_memory(){
+    let mut images=Images::default();
+    let id=Uuid::from_u128(44);
+    images.friends.insert(id);
+    assert_eq!(images.priority(id,true),None);
+    images.settings.hd_scope=1;
+    assert!(images.priority(id,true).is_some() && images.priority(id,false).is_none());
+    images.settings.hd_scope=2;
+    assert!(images.priority(id,false).is_some());
+    images.quality.insert(id,false);
+    assert!(images.priority(id,false).is_none());
+    images.settings.hd_scope=4;
+    images.quality.insert(id,true);
+    assert_eq!(images.priority(id,false),Some(0));
+    for size in 0..=2{
+        images.settings.hd_size=size;
+        let mut used=Used::default();
+        images.begin_high(&mut used);
+        assert!(used.count>0 && used.count*(used.size*used.size*4*4/3)<=64*1024*1024);
+    }
+}
+
+#[test]
+fn alpha_modes_preserve_masks_and_face_opacity(){
+    let mut images=Images::default();
+    let mut tf=TextureFace::default();
+    tf.color[3]=0.45;
+    let mut paint=Paint::legacy(tf);
+    images.alpha(&mut paint,tf);
+    assert_eq!(paint.cutoff,-0.45);
+    let mut m=PbrMaterial{alpha_mode:AlphaMode::Mask,..Default::default()};
+    let mut paint=Paint::pbr(&m);
+    images.alpha(&mut paint,tf);
+    assert_eq!(paint.cutoff,m.alpha_cutoff);
+    m.alpha_mode=AlphaMode::Blend;
+    m.base_color_factor[3]=0.1;
+    let mut paint=Paint::pbr(&m);
+    images.alpha(&mut paint,tf);
+    assert!(!paint.hidden && paint.cutoff == -0.1);
+    images.settings.alpha=0;
+    let mut paint=Paint::legacy(tf);
+    images.alpha(&mut paint,tf);
+    assert_eq!(paint.cutoff,0.25);
 }

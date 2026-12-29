@@ -330,6 +330,12 @@ fn session(req: LoginRequest, restore:bool) -> i32 {
                 }
                 if !hidden && dirty && frame.elapsed() >= Duration::from_millis(125) {
                     let people=crate::menu::nearby(&world,local,origin);
+                    {
+                        let s=state();
+                        world.images.quality.clone_from(&s.menu.quality);
+                        world.images.friends.clear();
+                        if settings.hd_scope==2{world.images.friends.extend(s.menu.actions.friends.keys().copied());}
+                    }
                     let batch = world.build(&net,origin,local,input.1);
                     last_yaw = input.1;
                     last_origin=origin;

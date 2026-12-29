@@ -1,5 +1,11 @@
 # Aurora Viewer architecture
 
+Android 0.26.0 assigns opt-in avatar colour upgrades a separate array at
+indices 512 and above. Planar projection precedes UV transforms and picking.
+Negative cutoff identifies opacity for back-to-front blended draw spans.
+A staggered six-face environment capture uses the base shader and opaque
+scenery buffers. Lighting reads this cube without recursively capturing it.
+
 Android 0.25.0 keeps outfit link identity separate from item identity. The
 wardrobe resolves both sets before a COF change, checks restrictions and
 compares readback before dispatching attachment changes. Inventory thumbnail

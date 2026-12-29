@@ -422,6 +422,9 @@ final class MenuPanel extends LinearLayout {
     }
     private String formatValue(Options.Key key,int value){
         switch(key){
+            case HD_SCOPE:return c.getResources().getStringArray(R.array.hd_modes)[value];
+            case HD_SIZE:return (512<<value)+" px";
+            case ALPHA:return c.getResources().getStringArray(R.array.alpha_modes)[value];
             case FPS:return value==0?str(R.string.auto_fps):new int[]{0,15,30,45,60,90,120}[value]+" FPS";
             case DISK:return (value*256)+" MiB";
             case NAMES:return c.getResources().getStringArray(R.array.name_modes)[value];
@@ -500,6 +503,7 @@ final class MenuPanel extends LinearLayout {
                 notice(R.string.screen_hint);
             }
             if(section==9)notice(R.string.light_help);
+            if(section==2)notice(R.string.hd_help);
             if(section==4 && online)line(actionButton(R.string.act_release,44,"",true));
             if(section==1)notice(R.string.quality_note);
             if(section==2 || section==6)notice(R.string.distance_note);
@@ -586,6 +590,21 @@ final class MenuPanel extends LinearLayout {
             if(directory==2){
                 if(!on)line(actionButton(R.string.act_activate,42,id,true));
             }else{
+                if(directory==0){
+                    String state=","+ViewerActivity.panel(25)+",";
+                    int label=state.contains(",+"+id+",")?R.string.hd_force:state.contains(",-"+id+",")?R.string.hd_low:R.string.hd_auto;
+                    line(button(label,v->{
+                        PopupMenu p=new PopupMenu(c,v);
+                        p.getMenu().add(0,0,0,R.string.hd_auto);
+                        p.getMenu().add(0,1,0,R.string.hd_force);
+                        p.getMenu().add(0,2,0,R.string.hd_low);
+                        p.setOnMenuItemClickListener(item->{
+                            if(!ViewerActivity.command(90,"0+-".charAt(item.getItemId())+id))
+                                Toast.makeText(c,R.string.act_blocked,Toast.LENGTH_SHORT).show();
+                            rendered=null;tick();return true;
+                        });p.show();
+                    }));
+                }
                 line(actionButton(R.string.act_offer,30,id,true));
                 line(actionButton(R.string.act_ask,31,id,true));
                 if(directory==0)line(actionButton(R.string.act_add,32,id,true));

@@ -26,6 +26,16 @@ pub struct Settings {
     pub people_range:i32,
     pub fps:i32,
     pub adaptive:i32,
+    pub hd_scope:i32,
+    pub hd_size:i32,
+    pub hd_mb:i32,
+    pub alpha:i32,
+    pub reflection:i32,
+    pub sun_power:i32,
+    pub ambient:i32,
+    pub sun_angle:i32,
+    pub local_lights:i32,
+    pub emission:i32,
     pub lighting:i32,
     pub detail_maps:i32,
     pub shoulder:i32,
@@ -73,7 +83,9 @@ impl Default for Settings {
             autoscroll:1,
             objects:1,
             people_range:96,
-            fps:4,adaptive:1,lighting:0,detail_maps:0,
+            fps:4,adaptive:1,
+            hd_scope:0,hd_size:1,hd_mb:64,alpha:1,reflection:0,sun_power:100,ambient:100,sun_angle:235,local_lights:0,emission:100,
+            lighting:0,detail_maps:0,
             shoulder:0,
             run:0,
             bind_x:1,
@@ -122,6 +134,16 @@ impl Settings {
                 "autoscroll" if (0..=1).contains(&n)=>{out.autoscroll=n;1<<20}
                 "objects" if (0..=1).contains(&n)=>{out.objects=n;1<<21}
                 "people_range" if (8..=96).contains(&n)=>{out.people_range=n;1<<22}
+                "hd_scope" if (0..=4).contains(&n)=>{out.hd_scope=n;1<<45}
+                "hd_size" if (0..=2).contains(&n)=>{out.hd_size=n;1<<46}
+                "hd_mb" if (32..=192).contains(&n)=>{out.hd_mb=n;1<<47}
+                "alpha" if (0..=2).contains(&n)=>{out.alpha=n;1<<48}
+                "reflection" if (0..=100).contains(&n)=>{out.reflection=n;1<<49}
+                "sun_power" if (0..=200).contains(&n)=>{out.sun_power=n;1<<50}
+                "ambient" if (0..=200).contains(&n)=>{out.ambient=n;1<<51}
+                "sun_angle" if (0..=360).contains(&n)=>{out.sun_angle=n;1<<52}
+                "local_lights" if (0..=8).contains(&n)=>{out.local_lights=n;1<<53}
+                "emission" if (0..=200).contains(&n)=>{out.emission=n;1<<54}
                 "lighting" if (0..=1).contains(&n)=>{out.lighting=n;1<<43}
                 "detail_maps" if (0..=1).contains(&n)=>{out.detail_maps=n;1<<44}
                 "adaptive" if (0..=1).contains(&n)=>{out.adaptive=n;1<<42}
@@ -149,7 +171,7 @@ impl Settings {
             if seen&bit!=0 {return None;}
             seen|=bit;
         }
-        (seen==(1<<45)-1).then_some(out)
+        (seen==(1<<55)-1).then_some(out)
     }
     pub fn frame_period(self,idle:bool,covered:bool)->Option<std::time::Duration>{
         let mut hz=[0u64,15,30,45,60,90,120][self.fps as usize];
@@ -164,7 +186,7 @@ impl Settings {
 }
 #[test]
 fn preferences_require_one_complete_valid_snapshot() {
-    let defaults="draw=96,near=24,maps=511,pbr=1,fetch=14,avatars=24,avatar_range=96,basic=0,fov=65,boom=335,elevation=38,pad_speed=100,deadzone=16,invert_pad=0,touch_speed=100,invert_touch=0,swap_touch=0,stats=1,awake=0,font=15,autoscroll=1,objects=1,people_range=96,fps=4,adaptive=1,lighting=0,detail_maps=0,shoulder=0,run=0,bind_x=1,bind_y=2,bind_l1=3,bind_r1=4,speech=1,home=0,private_bar=0,disk=2,cpu_skin=1,joint_edits=0,names=0,tags=1,titles=1,bubbles=1,rlv=1,rlv_move=0";
+    let defaults="draw=96,near=24,maps=511,pbr=1,fetch=14,avatars=24,avatar_range=96,basic=0,fov=65,boom=335,elevation=38,pad_speed=100,deadzone=16,invert_pad=0,touch_speed=100,invert_touch=0,swap_touch=0,stats=1,awake=0,font=15,autoscroll=1,objects=1,people_range=96,fps=4,adaptive=1,hd_scope=0,hd_size=1,hd_mb=64,alpha=1,reflection=0,sun_power=100,ambient=100,sun_angle=235,local_lights=0,emission=100,lighting=0,detail_maps=0,shoulder=0,run=0,bind_x=1,bind_y=2,bind_l1=3,bind_r1=4,speech=1,home=0,private_bar=0,disk=2,cpu_skin=1,joint_edits=0,names=0,tags=1,titles=1,bubbles=1,rlv=1,rlv_move=0";
     assert_eq!(Settings::parse(defaults),Some(Settings::default()));
     assert!(Settings::parse(&defaults.replace("lighting=0","lighting=2")).is_none());
     assert_eq!(Settings::parse(&defaults.replace("detail_maps=0","detail_maps=1")).unwrap().detail_maps,1);

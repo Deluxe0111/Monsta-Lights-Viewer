@@ -14,6 +14,7 @@ pub struct Menu {
     pub ground:bool,
     pub bag:crate::bag::Bag,
     pub actions:crate::actions::Actions,
+    pub quality:HashMap<Uuid,bool>,
     pub people:String,
     pub inbox:crate::inbox::Inbox,
     pub location:String,
@@ -56,6 +57,7 @@ impl Menu {
             5 if !self.rlv.has("showloc")=>self.location.clone(),
             14=>self.rlv.report(),
             22=>if self.rlv.locked(){"locked"}else if self.detached{"free"}else{"follow"}.into(),
+            25 if !self.rlv.has("shownearby")=>self.quality.iter().map(|(id,on)|format!("{}{id}",if *on{"+"}else{"-"})).collect::<Vec<_>>().join(","),
             24=>u8::from(self.ground || self.rlv.seated).to_string(),
             23=>self.blocked.into(),
             21 if !self.rlv.has("showinv")=>self.bag.panel.clone(),
@@ -65,6 +67,16 @@ impl Menu {
     }
     pub fn command(&mut self,kind:i32,value:&str)->bool {
         self.blocked="";
+        if kind==90 && !self.rlv.has("shownearby"){
+            let Some(id)=value.get(1..).and_then(|s|Uuid::parse_str(s).ok()) else{return false};
+            if id.is_nil() || !self.people.lines().any(|l|l.rsplit('\t').next()==Some(&id.to_string())){return false}
+            match value.as_bytes()[0]{
+                b'0'=>{self.quality.remove(&id);}
+                c @ (b'+'|b'-') if self.quality.len()<512 || self.quality.contains_key(&id)=>{self.quality.insert(id,c==b'+');}
+                _=>return false,
+            }
+            return true
+        }
         if kind==60{
             self.detached=value=="free" && !self.rlv.locked();
             self.eye=None;

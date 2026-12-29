@@ -302,7 +302,7 @@
     <string name="experimental">Expérimental</string>
     <string name="opt_lighting">Éclairage doux et reflets</string>
     <string name="opt_detail_maps">Textures de détail PBR</string>
-    <string name="light_help">Activez l’éclairage et les couleurs de base PBR. Jusqu’à 32 textures de 128 px. Peut augmenter la chauffe et la consommation.</string>
+    <string name="light_help">Activez la lumière pour les reflets et les réglages. Les détails exigent aussi les couleurs PBR. Les reflets capturent le décor sur plusieurs images. Risque de chauffe et de surconsommation.</string>
     <string name="quick">Afficher les boutons de déplacement</string>
     <string name="ground_short">Assis</string>
     <string name="outfits">Tenues</string>
@@ -342,4 +342,20 @@
     <string name="unlink_item">Retirer de la tenue enregistrée uniquement</string>
     <string name="expand">Développer</string>
     <string name="collapse">Réduire</string>
+    <string name="opt_hd_scope">Avatars en haute résolution</string>
+    <string name="opt_hd_size">Résolution maximale</string>
+    <string name="opt_hd_mb">Mémoire des textures avatar (GPU)</string>
+    <string name="opt_alpha">Transparence</string>
+    <string name="opt_reflection">Reflets de la scène</string>
+    <string name="opt_sun_power">Intensité du soleil</string>
+    <string name="opt_ambient">Lumière ambiante</string>
+    <string name="opt_sun_angle">Azimut du soleil</string>
+    <string name="opt_local_lights">Lumières proches</string>
+    <string name="opt_emission">Intensité émissive</string>
+    <string name="hd_auto">Textures · Selon réglages</string>
+    <string name="hd_force">Textures · Priorité haute résolution</string>
+    <string name="hd_low">Textures · Standard uniquement</string>
+    <string name="hd_help">Réglez chaque avatar dans Personnes → À proximité → Plus pour cette session. Un budget élevé utilise aussi la RAM. Les textures de base restent visibles.</string>
+    <string-array name="hd_modes"><item>Standard</item><item>Moi</item><item>Moi et mes amis</item><item>Tout le monde</item><item>Sélection seulement</item></string-array>
+    <string-array name="alpha_modes"><item>Découpe</item><item>Matériaux transparents</item><item>Matériaux et textures classiques</item></string-array>
 </resources>

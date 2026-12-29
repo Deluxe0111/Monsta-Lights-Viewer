@@ -302,7 +302,7 @@
     <string name="experimental">実験的機能</string>
     <string name="opt_lighting">柔らかな光とハイライト</string>
     <string name="opt_detail_maps">PBR詳細マップ</string>
-    <string name="light_help">ライティングとPBR基本色が必要です。128pxのマップを最大32枚共有します。発熱や電池消費が増える場合があります。</string>
+    <string name="light_help">反射とライト調整は照明を有効にしてください。詳細マップにはPBR基本色も必要です。反射は数フレームかけて周囲を描画します。発熱と電池消費が増える場合があります。</string>
     <string name="quick">移動ボタンを表示</string>
     <string name="ground_short">座る</string>
     <string name="outfits">コーデ</string>
@@ -342,4 +342,20 @@
     <string name="unlink_item">保存済みコーデからのみ削除</string>
     <string name="expand">展開</string>
     <string name="collapse">折りたたむ</string>
+    <string name="opt_hd_scope">高解像度アバター</string>
+    <string name="opt_hd_size">アバターテクスチャ上限</string>
+    <string name="opt_hd_mb">アバター用GPUメモリ</string>
+    <string name="opt_alpha">透明処理</string>
+    <string name="opt_reflection">シーンの反射</string>
+    <string name="opt_sun_power">太陽の強さ</string>
+    <string name="opt_ambient">環境光</string>
+    <string name="opt_sun_angle">太陽の方角</string>
+    <string name="opt_local_lights">近くのライト数</string>
+    <string name="opt_emission">発光の強さ</string>
+    <string name="hd_auto">テクスチャ · 設定に従う</string>
+    <string name="hd_force">テクスチャ · 高解像度優先</string>
+    <string name="hd_low">テクスチャ · 標準のみ</string>
+    <string name="hd_help">周辺の人の詳細から個別に変更できます（今回のログインのみ）。上限を増やすとRAMも消費します。読み込み中は標準の画像を使用します。</string>
+    <string-array name="hd_modes"><item>標準</item><item>自分</item><item>自分とフレンド</item><item>全員</item><item>選択した人のみ</item></string-array>
+    <string-array name="alpha_modes"><item>切り抜き</item><item>マテリアルを合成</item><item>従来のテクスチャも合成</item></string-array>
 </resources>

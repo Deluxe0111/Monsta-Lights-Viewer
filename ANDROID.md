@@ -1,10 +1,28 @@
-# Monsta Lights Android preview 0.25.0
+# Monsta Lights Android preview 0.26.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. RLVa is on by default with partial command support.
 There is no HUD renderer, terrain or whole-outfit replacement in this build.
+
+## Rendering controls (0.26.0)
+
+- Avatars: choose Standard, Self, Self and friends, Everyone or Selected only.
+  In People → Nearby → More, choose high priority, standard or automatic per
+  person for this login. Base colour and bakes can reach 512, 1024 or 2048 px
+  within a separate GPU budget. The CPU keeps a similar sized copy. Source
+  resolution and streaming limits still apply. Start at 1024 and 64 MiB.
+- Graphics → Transparency: compare cutouts, material blending (including
+  face alpha), and blending legacy texture alpha. Check hair, glass, layered
+  garments and opaque signs. Sorting is per face instance, not per triangle.
+- Check a scaled wall with planar mapping, flipped tiles and rotation. Check
+  that touches line up. Default mapping uses the mesh UVs.
+- Experimental: enable lighting. Adjust sun, ambient, emission and up to
+  eight local point lights. Increase scene reflections on a metallic or shiny
+  object. The avatar-centred cube captures opaque scenery within about 48 m
+  one face at a time. It excludes avatars and blended glass. It can lag while
+  moving and is approximate away from the avatar. Check heat and frame pacing.
 
 ## Inventory, Outfits and movement (0.25.0)
 
@@ -36,8 +54,7 @@ In a live scene open Settings → Experimental. Both switches start off.
    setting. Compare frame pacing, warmth and battery use after ten minutes.
    Disable both switches to return to the original renderer.
 
-One fixed directional light and sky/ground ambient approximate lighting.
-No scene lights, shadow maps, reflections, bloom or ray tracing.
+Version 0.26.0 extends this pass with local lights and scene reflections.
 
 ## Background timeout and issue reports (0.23.0)
 

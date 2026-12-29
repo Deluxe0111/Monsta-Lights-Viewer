@@ -9,6 +9,7 @@ use glam::{Vec3,Quat,Mat4};
 use std::{collections::HashMap,sync::Arc};
 
 pub struct Node {
+    pub light:Option<aurora_prim::LightParams>,
     pub title:String,
     pub name:String,
     pub position: Vec3,
@@ -33,7 +34,7 @@ impl Node {
             let last=o.name_value("LastName").filter(|s|s!="Resident").unwrap_or_default();
             format!("{first} {last}").trim().to_owned()
         } else {String::new()};
-        Some(Self {title:if o.is_avatar(){o.name_value("Title").unwrap_or_default()}else{String::new()},name,position:o.position,rotation:o.rotation,parent:o.parent_id,avatar:o.is_avatar(),
+        Some(Self {light:o.extra.light,title:if o.is_avatar(){o.name_value("Title").unwrap_or_default()}else{String::new()},name,position:o.position,rotation:o.rotation,parent:o.parent_id,avatar:o.is_avatar(),
             item:o.name_value("AttachItemID").and_then(|s|s.trim().parse().ok()),point:o.attachment_point(),id:o.full_id,materials:o.extra.render_materials,size:o.scale,volume:o.volume,te:o.texture_entry})
     }
 }
@@ -102,6 +103,7 @@ pub struct Batch {
     pub sources:Vec<(Uuid,i32,usize)>,
     pub tags:Vec<(Uuid,String,String,f32)>,
     groups: HashMap<Key,(std::ops::Range<u32>,Vec<(Instance,Uuid,usize)>)>,
+    pub light_data:[[f32;4];19],
     pub lighting:Vec<crate::surface::Lighting>,
     materials:Vec<crate::surface::Lighting>,
     work:usize,
@@ -250,13 +252,17 @@ impl Batch {
                 images.surface(net,&mut self.used,tf,mat,ov,look.bakes)
             } else { Paint::legacy(Default::default()) };
             if paint.hidden { continue; }
+            let tf=look.node.and_then(|n|n.te.as_ref()).map(|t|*t.face(i)).unwrap_or_default();
+            if let Some(actor)=look.actor && let Some(tag)=self.tags.get(actor){
+                images.avatar_map(&mut paint,tag.0,look.own,&mut self.used);
+            }
             if look.actor.is_none() && !look.body {images.replace_object(net,&mut self.used,&mut paint);}
             let colour = if look.body && paint.layer==0 { Vec3::new(0.48,0.51,0.60) } else { paint.colour };
             let [u,v,layer,cutoff]=paint.uv([0.,0.]);
             let a=paint.uv([1.,0.]);
             let b=paint.uv([0.,1.]);
             let instance=[
-                pose.p.extend(if paint.fullbright {2.} else {1.}).to_array(),
+                pose.p.extend((if paint.fullbright {2.} else {1.})+if tf.planar(){4.}else{0.}).to_array(),
                 pose.q.to_array(), scale.extend(layer).to_array(), colour.extend(cutoff).to_array(),
                 [a[0]-u,b[0]-u,u,if cpu {0.} else {look.palette}],[a[1]-v,b[1]-v,v,model.bind.len() as f32],
             ];
@@ -296,7 +302,12 @@ impl Batch {
             if !group.0.is_empty() {
                 let index=self.materials.len();
                 if images.settings.lighting!=0 {
-                    self.materials.push(images.lighting(&paint,&mut self.used));
+                    let mut data=images.lighting(&paint,&mut self.used);
+                    if tf.shiny()>0 && !paint.is_pbr() && images.replacement.is_none(){
+                        let gloss=tf.shiny() as f32/3.;
+                        data[4][0]=0.35*gloss;data[4][1]=0.65-0.55*gloss;
+                    }
+                    self.materials.push(data);
                 }
                 group.1.push((instance,look.node.map_or(Uuid::nil(),|n|n.id),index));
                 self.work+=f.indices.len();
@@ -367,6 +378,12 @@ impl World {
     fn build_with_budget(&mut self,net:&NetClient,origin:Vec3,local:Option<u32>,yaw:f32,mut room:(usize,usize)) -> Batch {
         let mut previous=std::mem::take(&mut self.residents);
         let mut out = Batch{scenery:std::mem::take(&mut self.scenery),cpu_skin:self.settings.cpu_skin!=0,..Default::default()};
+        self.images.begin_high(&mut out.used);
+        let mut lights=Vec::new();
+        let settings=self.settings;
+        let (s,c)=(settings.sun_angle as f32).to_radians().sin_cos();
+        out.light_data[0]=[0.75*c,0.75*s,0.66144,settings.sun_power as f32*0.01];
+        out.light_data[1]=[settings.ambient as f32*0.01,settings.emission as f32*0.01,settings.reflection as f32*0.01,0.];
         self.images.reserve_override(net,&mut out.used);
         let near=self.settings.near as f32;
         self.stream.begin_view();
@@ -390,6 +407,10 @@ impl World {
             if !own && owner.is_some() && distance>(self.settings.avatar_range.min(self.settings.draw) as f32).powi(2) {continue;}
             if !n.avatar && let Some((a,_))=owner {
                 *masks.entry(a).or_default()|=self.images.body_mask(n.te.as_deref(),&n.materials,self.overrides.get(&id));
+            }
+            if settings.lighting!=0 && settings.local_lights>0 && owner.is_none() &&
+                let Some(l)=n.light && l.radius.is_finite() && l.radius>0. && l.color.iter().all(|v|v.is_finite()) && l.color[3]>0. {
+                lights.push((distance,id,pose.p-origin,l));
             }
             let forward=(pose.p-origin).dot(body*Vec3::X)+self.settings.boom_m();
             let gap=if owner.is_none(){surface_distance(pose.p-origin,pose.q,n.size)}else{distance.sqrt()};
@@ -516,7 +537,14 @@ impl World {
         let drop_count=self.prims.len().saturating_sub(1536);
         self.prim_offset+=drop_count;
         self.prims.drain(..drop_count);
+        lights.sort_unstable_by(|a,b|a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        for (i,(_,_,p,l)) in lights.into_iter().take(settings.local_lights as usize).enumerate(){
+            out.light_data[1][3]+=1.;
+            out.light_data[2+i*2]=p.extend(l.radius.clamp(0.1,64.)).to_array();
+            out.light_data[3+i*2]=l.color;
+        }
         out.finish();
+        self.images.finish_high(net,&out.used);
         self.images.finish_details(net,&out.used);
         let active:std::collections::HashSet<_>=out.static_draws.iter().map(|(k,_)|*k).collect();
         let retained:std::collections::HashSet<_>=self.residents.values().map(|v|v.1).collect();
@@ -539,7 +567,7 @@ impl World {
 mod tests {
     use super::*;
     fn node(parent:u32,position:Vec3) -> Node {
-        Node {title:String::new(),name:String::new(),parent,position,rotation:Quat::IDENTITY,avatar:false,size:Vec3::ONE,
+        Node {light:None,title:String::new(),name:String::new(),parent,position,rotation:Quat::IDENTITY,avatar:false,size:Vec3::ONE,
             volume:aurora_prim::RawShape::default().to_params(),point:0,item:None,te:None,id:Uuid::nil(),materials:Vec::new()}
     }
     #[test]

@@ -316,6 +316,13 @@ fn intersect(o:Vec3,d:Vec3,a:Vec3,b:Vec3,c:Vec3)->Option<(f32,f32,f32)> {
     (z>0. && u>=0. && v>=0. && u+v<=1.).then_some((z,u,v))
 }
 
+fn planar(v:Vertex,scale:Vec3)->Vec2{
+    let n=Vec3::from_array(v.colour).normalize_or_zero();
+    let b=if n.x.abs()>=0.5{Vec3::Y*n.x.signum()}else if n.y>0.{-Vec3::X}else{Vec3::X};
+    let p=Vec3::from_array(v.position)*scale.abs();
+    Vec2::new(0.5+2.*b.dot(p),0.5-2.*b.cross(n).dot(p))
+}
+
 impl Ray {
     fn face(&mut self,scene:&Batch,index:usize,item:Instance,points:&[Vertex],indices:&[u32],bones:&[Mat4]){
         let (mut object,face,palette)=scene.sources[index-1];
@@ -338,14 +345,16 @@ impl Ray {
             let (p,r,s)=(point(a),point(b),point(c));
             let Some((z,u,v))=intersect(o,d,p,r,s) else{continue};
             if z>=self.distance {continue}
-            let [a,b,c]=[a,b,c].map(|x|Vec2::from_array(x.uv));
+            let [a,b,c]=[a,b,c].map(|x|if item[0][3]>=4.{planar(x,scale)}else{Vec2::from_array(x.uv)});
             let st=a+(b-a)*u+(c-a)*v;
             let uv=Vec2::new(Vec3::from_slice(&item[4]).dot(st.extend(1.)),Vec3::from_slice(&item[5]).dot(st.extend(1.)));
-            if let Some(image)=scene.used.layers.get(&(item[2][3] as u32)){
-                let side=crate::surface::SIDE as usize;
+            let layer=item[2][3] as u32;
+            let image=if layer>=512{scene.used.high.get(&(layer-512))}else{scene.used.layers.get(&layer)};
+            if let Some(image)=image && let Some(data)=image.0.iter().find(|d|!d.is_empty()){
+                let side=((data.len()/4) as f32).sqrt() as usize;
                 let coord=|v:f32|((v.rem_euclid(1.)*side as f32) as usize)%side;
-                if let Some(alpha)=image.0[0].get(4*(coord(uv.y)*side+coord(uv.x))+3)
-                    && (*alpha as f32)<255.*item[3][3] {continue}
+                if let Some(alpha)=data.get(4*(coord(uv.y)*side+coord(uv.x))+3)
+                    && (*alpha as f32)<255.*(if item[3][3]<0.{0.01}else{item[3][3]}) {continue}
             }
             let e=q*((r-p)*scale);
             let f=q*((s-p)*scale);
@@ -414,4 +423,12 @@ mod tests{
         assert!(matches!(q.pop_front(),Some(NetCommand::ScriptDialogReply{index:1,channel:-42,label,..}) if label=="Pose"));
         assert!(ui.command(23,"1\t1",&mut q).is_none());
     }
+}
+
+#[test]
+fn planar_coordinates_scale_with_the_face(){
+    let mut v=Vertex{position:[0.25,0.5,0.],colour:[0.,0.,1.],uv:[0.;2],joints:[0;4],weights:[0;4]};
+    assert_eq!(planar(v,Vec3::new(4.,2.,1.)),Vec2::new(2.5,2.5));
+    v.colour=[-1.,0.,0.];
+    assert_eq!(planar(v,Vec3::new(4.,2.,1.)),Vec2::new(-1.5,0.5));
 }

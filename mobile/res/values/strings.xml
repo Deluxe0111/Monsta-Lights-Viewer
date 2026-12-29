@@ -302,7 +302,7 @@
     <string name="experimental">Experimental</string>
     <string name="opt_lighting">Soft lighting and highlights</string>
     <string name="opt_detail_maps">PBR detail maps</string>
-    <string name="light_help">Maps require lighting and Use PBR base colours. Up to 32 shared 128 px maps. May increase heat and battery use.</string>
+    <string name="light_help">Enable lighting for reflections and light controls. Detail maps also need PBR base colours. Reflections capture nearby scenery over several frames. Higher settings may increase heat and battery use.</string>
     <string name="quick">Show movement buttons</string>
     <string name="ground_short">Sit</string>
     <string name="outfits">Outfits</string>
@@ -342,4 +342,20 @@
     <string name="unlink_item">Remove from saved outfit only</string>
     <string name="expand">Expand</string>
     <string name="collapse">Collapse</string>
+    <string name="opt_hd_scope">High-resolution avatars</string>
+    <string name="opt_hd_size">Avatar texture limit</string>
+    <string name="opt_hd_mb">Avatar texture budget (GPU)</string>
+    <string name="opt_alpha">Transparency</string>
+    <string name="opt_reflection">Scene reflections</string>
+    <string name="opt_sun_power">Sun intensity</string>
+    <string name="opt_ambient">Ambient light</string>
+    <string name="opt_sun_angle">Sun azimuth</string>
+    <string name="opt_local_lights">Nearby lights</string>
+    <string name="opt_emission">Emissive intensity</string>
+    <string name="hd_auto">Textures · Use avatar settings</string>
+    <string name="hd_force">Textures · Prioritise high resolution</string>
+    <string name="hd_low">Textures · Standard only</string>
+    <string name="hd_help">Override individual avatars in People → Nearby → More for this session. Higher budgets also use system RAM. Base textures remain available while upgrades load.</string>
+    <string-array name="hd_modes"><item>Standard</item><item>Self</item><item>Self and friends</item><item>Everyone</item><item>Selected only</item></string-array>
+    <string-array name="alpha_modes"><item>Cutouts</item><item>Blend materials</item><item>Blend materials and legacy textures</item></string-array>
 </resources>
