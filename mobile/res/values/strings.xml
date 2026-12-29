@@ -299,4 +299,8 @@
     <string name="report_error">Could not open or save. Try another app.</string>
     <string name="battery_settings">Battery optimisation</string>
     <string name="battery_help">Up to 8 hours per background session. For disconnects, allow unrestricted battery use for Monsta Lights in Android. This can increase battery drain.</string>
+    <string name="experimental">Experimental</string>
+    <string name="opt_lighting">Soft lighting and highlights</string>
+    <string name="opt_detail_maps">PBR detail maps</string>
+    <string name="light_help">Maps require lighting and Use PBR base colours. Up to 32 shared 128 px maps. May increase heat and battery use.</string>
 </resources>

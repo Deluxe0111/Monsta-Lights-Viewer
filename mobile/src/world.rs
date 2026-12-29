@@ -101,7 +101,9 @@ pub struct Batch {
     pub static_draws:Vec<(FaceKey,std::ops::Range<u32>)>,
     pub sources:Vec<(Uuid,i32,usize)>,
     pub tags:Vec<(Uuid,String,String,f32)>,
-    groups: HashMap<Key,(std::ops::Range<u32>,Vec<(Instance,Uuid)>)>,
+    groups: HashMap<Key,(std::ops::Range<u32>,Vec<(Instance,Uuid,usize)>)>,
+    pub lighting:Vec<crate::surface::Lighting>,
+    materials:Vec<crate::surface::Lighting>,
     work:usize,
     pub loaded: usize,
     pub total: usize,
@@ -292,7 +294,11 @@ impl Batch {
                 (start..self.indices.len() as u32,Vec::new())
             });
             if !group.0.is_empty() {
-                group.1.push((instance,look.node.map_or(Uuid::nil(),|n|n.id)));
+                let index=self.materials.len();
+                if images.settings.lighting!=0 {
+                    self.materials.push(images.lighting(&paint,&mut self.used));
+                }
+                group.1.push((instance,look.node.map_or(Uuid::nil(),|n|n.id),index));
                 self.work+=f.indices.len();
                 drawn=true;
             }
@@ -303,13 +309,15 @@ impl Batch {
     fn finish(&mut self) {
         // Instance zero is reserved for the offline plaza.
         self.instances.push(Default::default());
+        if !self.materials.is_empty(){self.lighting.push(Default::default());}
         let mut groups:Vec<_>=self.groups.drain().collect();
         groups.sort_unstable_by_key(|(k,g)|(k.6.is_none(),g.0.start,*k));
         for ((own,body,asset,level,face,palette,actor),(indices,items)) in groups {
             if items.is_empty() { continue; }
             let start=self.instances.len() as u32;
             if let Some(a)=actor {self.wearers.resize(self.wearers.len()+items.len(),a);}
-            for (item,id) in items {
+            for (item,id,index) in items {
+                if !self.materials.is_empty(){self.lighting.push(self.materials[index]);}
                 self.instances.push(item);
                 self.sources.push((id,face as i32,palette));
             }
@@ -321,6 +329,7 @@ impl Batch {
                 self.draws.push((indices,instances,own));
             }
         }
+        self.materials=Vec::new();
     }
 }
 
@@ -508,6 +517,7 @@ impl World {
         self.prim_offset+=drop_count;
         self.prims.drain(..drop_count);
         out.finish();
+        self.images.finish_details(net,&out.used);
         let active:std::collections::HashSet<_>=out.static_draws.iter().map(|(k,_)|*k).collect();
         let retained:std::collections::HashSet<_>=self.residents.values().map(|v|v.1).collect();
         // Visible geometry has its own budget. Never let hidden faces displace it.

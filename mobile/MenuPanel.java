@@ -353,9 +353,9 @@ final class MenuPanel extends LinearLayout {
         }
     }
     private static final int[] SECTIONS={R.string.settings,R.string.graphics,R.string.avatars,
-        R.string.camera,R.string.controls,R.string.interface_title,R.string.chat_people,R.string.general_tab,R.string.rlv_title};
+        R.string.camera,R.string.controls,R.string.interface_title,R.string.chat_people,R.string.general_tab,R.string.rlv_title,R.string.experimental};
     private static final int[] HELP={0,R.string.graphics_note,R.string.avatar_note,R.string.camera_note,
-        R.string.control_note,R.string.display_note,R.string.chat_note,R.string.general_tip,R.string.rlv_tip};
+        R.string.control_note,R.string.display_note,R.string.chat_note,R.string.general_tip,R.string.rlv_tip,R.string.light_help};
     private static final int[] PROFILES={R.string.saver,R.string.balanced,R.string.high,R.string.custom};
     private int section;
     private boolean confirming;
@@ -427,7 +427,7 @@ final class MenuPanel extends LinearLayout {
     }
     private void category(int i){
         LinearLayout card=row();card.setMinimumHeight(dp(64));card.setPadding(dp(12),dp(3),dp(8),dp(3));
-        int[] icons={0,5,1,4,6,3,2,6,6};
+        int[] icons={0,5,1,4,6,3,2,6,6,5};
         card.addView(new Glyph(c,icons[i]),new LayoutParams(dp(28),dp(28)));
         LinearLayout words=new LinearLayout(c);words.setOrientation(VERTICAL);
         TextView name=label(str(SECTIONS[i]),16,INK);name.setTypeface(Typeface.DEFAULT_BOLD);
@@ -487,6 +487,7 @@ final class MenuPanel extends LinearLayout {
                 for(Display d:host.screens())screenOption(d.getDisplayId(),d.getName());
                 notice(R.string.screen_hint);
             }
+            if(section==9)notice(R.string.light_help);
             if(section==1)notice(R.string.quality_note);
             if(section==2 || section==6)notice(R.string.distance_note);
             if(section==8){

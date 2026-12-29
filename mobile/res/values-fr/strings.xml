@@ -299,4 +299,8 @@
     <string name="report_error">Impossible d’ouvrir ou d’enregistrer.</string>
     <string name="battery_settings">Optimisation de la batterie</string>
     <string name="battery_help">Jusqu’à 8 heures par session en arrière-plan. En cas de déconnexion, autorisez Monsta Lights à utiliser la batterie sans restriction. Cela peut augmenter la consommation.</string>
+    <string name="experimental">Expérimental</string>
+    <string name="opt_lighting">Éclairage doux et reflets</string>
+    <string name="opt_detail_maps">Textures de détail PBR</string>
+    <string name="light_help">Activez l’éclairage et les couleurs de base PBR. Jusqu’à 32 textures de 128 px. Peut augmenter la chauffe et la consommation.</string>
 </resources>

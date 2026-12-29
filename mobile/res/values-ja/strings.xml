@@ -299,4 +299,8 @@
     <string name="report_error">開くか保存することができませんでした。</string>
     <string name="battery_settings">電池の最適化</string>
     <string name="battery_help">バックグラウンドで最長8時間接続します。切断される場合はAndroidで電池使用を制限なしに設定してください。電池消費が増えます。</string>
+    <string name="experimental">実験的機能</string>
+    <string name="opt_lighting">柔らかな光とハイライト</string>
+    <string name="opt_detail_maps">PBR詳細マップ</string>
+    <string name="light_help">ライティングとPBR基本色が必要です。128pxのマップを最大32枚共有します。発熱や電池消費が増える場合があります。</string>
 </resources>

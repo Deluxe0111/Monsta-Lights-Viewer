@@ -87,18 +87,24 @@ fn decode(data:&[u8],preview:bool) -> Option<Pixels> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Key { Material(Uuid), Texture(Uuid) }
+enum Key { Material(Uuid), Texture(Uuid), Detail(Uuid) }
 impl Key {
     fn disk(self)->String {match self{
-        Key::Texture(id)=>format!("texture-{id}"),
+        Key::Texture(id)|Key::Detail(id)=>format!("texture-{id}"),
         Key::Material(id)=>format!("material-{id}"),
     }}
 }
 struct Job { key:Key, prefix:Vec<u8>, bake:bool }
 enum ResultData { Image(Option<Pixels>,Vec<u8>), Material(Option<PbrMaterial>) }
 
+pub const DETAILS:usize=32;
+pub type Lighting=[[f32;4];5];
+
 #[derive(Default)]
 pub struct Used {
+    pub detail:Vec<Arc<Pixels>>,
+    requested:HashMap<Uuid,u32>,
+    missing:Vec<Uuid>,
     pub layers:HashMap<u32,Arc<Pixels>>,
     pub wanted:HashSet<Uuid>,
     pub pbr:usize,
@@ -114,6 +120,7 @@ pub struct Images {
     serial:u64,
     clock:u64,
     materials:HashMap<Uuid,PbrMaterial>,
+    details:HashMap<Uuid,Arc<Pixels>>,
     slots:HashMap<Uuid,(u32,Arc<Pixels>,u64)>,
     reads:crate::disk::Reads,
     jobs:HashMap<u64,Job>,
@@ -125,7 +132,7 @@ pub struct Images {
 impl Default for Images {
     fn default()->Self {
         let (tx,rx)=mpsc::channel();
-        Self {replacement:None,settings:Default::default(),base:None,service:String::new(),bakes:HashMap::new(),fallback:HashSet::new(),serial:1<<63,clock:0,materials:HashMap::new(),slots:HashMap::new(),
+        Self {replacement:None,settings:Default::default(),base:None,service:String::new(),bakes:HashMap::new(),fallback:HashSet::new(),serial:1<<63,clock:0,materials:HashMap::new(),details:HashMap::new(),slots:HashMap::new(),
               reads:Default::default(),jobs:HashMap::new(),retry:HashMap::new(),tx,rx}
     }
 }
@@ -178,6 +185,7 @@ impl Images {
         let join=if base.contains('?') {"&"} else if base.ends_with('/') {"?"} else {"/?"};
         let (kind,id,accept,len,priority)=match key {
             Key::Material(id)=>("material_id",id,"*/*",512*1024,2.5),
+            Key::Detail(id)=>("texture_id",id,"image/x-j2c",if start!=0 {MAX_IMAGE} else {PREVIEW},0.5),
             Key::Texture(id)=>("texture_id",id,"image/x-j2c",if start!=0 {MAX_IMAGE} else {PREVIEW},1.5),
         };
         let source=self.bake_url(key);
@@ -220,7 +228,7 @@ impl Images {
             let mut bytes=bytes;
             let result=match key {
                 Key::Material(_)=>ResultData::Material(aurora_assets::parse_material_asset(&bytes).ok()),
-                Key::Texture(_)=>ResultData::Image(decode(&bytes,partial),if partial {std::mem::take(&mut bytes)} else {Vec::new()}),
+                Key::Texture(_)|Key::Detail(_)=>ResultData::Image(decode(&bytes,partial),if partial {std::mem::take(&mut bytes)} else {Vec::new()}),
             };
             if persist && matches!(&result,ResultData::Material(Some(_))|ResultData::Image(Some(_),_)){
                 crate::disk::put(key.disk(),bytes);
@@ -249,8 +257,15 @@ impl Images {
                     if self.materials.len()>=4096 { self.materials.clear(); }
                     self.materials.insert(id,m);
                 }
-                (Key::Texture(id),ResultData::Image(image,prefix))=>{
-                    if let Some(p)=image { self.insert(id,p); }
+                (Key::Texture(id)|Key::Detail(id),ResultData::Image(image,prefix))=>{
+                    if let Some(mut p)=image {
+                        if matches!(job.key,Key::Detail(_)){
+                            if self.details.len()<DETAILS || self.details.contains_key(&id) {
+                                p.0[0]=Vec::new();
+                                self.details.insert(id,Arc::new(p));
+                            }
+                        }else{self.insert(id,p);}
+                    }
                     else if prefix.is_empty() { self.failed(job.key,job.bake); }
                     if !prefix.is_empty() {
                         let same_source=self.bake_url(job.key).is_some()==job.bake;
@@ -299,11 +314,58 @@ impl Images {
         None
     }
 
+    fn detail(&self,id:Option<Uuid>,used:&mut Used)->u32 {
+        let Some(id)=id.filter(|v|!v.is_nil() && ![BLANK_TEXTURE,DEFAULT_TEXTURE,IMG_INVISIBLE].contains(v)) else{return 0};
+        if let Some(n)=used.requested.get(&id){return *n}
+        if used.requested.len()>=DETAILS || self.retry.get(&Key::Detail(id)).is_some_and(|t|t.elapsed()<Duration::from_secs(60)){return 0}
+        let layer=if let Some(p)=self.details.get(&id){
+            used.detail.push(p.clone());
+            used.detail.len() as u32
+        }else{used.missing.push(id);0};
+        used.requested.insert(id,layer);
+        layer
+    }
+
+    // Only spend spare download slots after all visible base maps and bakes.
+    pub fn finish_details(&mut self,net:&NetClient,used:&Used){
+        self.details.retain(|id,_|used.requested.contains_key(id));
+        for &id in &used.missing {
+            if self.jobs.len()+1>=MAX_JOBS.min(self.settings.fetch as usize) ||
+                self.jobs.values().filter(|j|matches!(j.key,Key::Detail(_))).count()>=2 {break}
+            self.request(net,Key::Detail(id),Vec::new());
+        }
+    }
+
+    pub fn lighting(&self,paint:&Paint,used:&mut Used)->Lighting{
+        let mut data=[[0.;4];5];
+        data[4][1]=0.82;
+        let Some(m)=paint.material.as_ref() else{return data};
+        let mut ids=[0;3];
+        if self.settings.detail_maps!=0 && self.settings.pbr!=0 && self.settings.lighting!=0 {
+            ids[0]=self.detail(m.normal_texture,used);
+            ids[1]=self.detail(m.metallic_roughness_texture,used);
+            if m.emissive_factor.iter().any(|&v|v>0.) {ids[2]=self.detail(m.emissive_texture,used);}
+        }
+        for (i,t) in m.transforms[1..].iter().enumerate(){
+            data[i]=[t.offset[0],t.offset[1],t.scale[0],t.scale[1]];
+            data[3][i]=t.rotation;
+        }
+        // Three 6-bit, one-based indices fit exactly in f32. Zero means absent.
+        data[3][3]=(ids[0] | (ids[1]<<6) | (ids[2]<<12)) as f32;
+        let [r,g,b]=if m.emissive_texture.is_some() && ids[2]==0 {[0.;3]}else{m.emissive_factor};
+        let byte=|v:f32|(v.clamp(0.,1.)*255.).round();
+        data[4]=[if m.metallic_roughness_texture.is_some() && ids[1]==0 {0.}else{m.metallic_factor},
+            if m.metallic_roughness_texture.is_some() && ids[1]==0 {0.82}else{m.roughness_factor},
+            byte(r)+256.*byte(g),b.clamp(0.,1.)];
+        data
+    }
+
     pub fn reserve_override(&mut self,net:&NetClient,used:&mut Used){
         if let Some(id)=self.replacement {self.layer(net,id,used);}
     }
     pub fn replace_object(&mut self,net:&NetClient,used:&mut Used,paint:&mut Paint){
         if let Some(id)=self.replacement {
+            paint.material=None;
             paint.layer=self.layer(net,id,used);
             paint.colour=Vec3::splat(if paint.layer==0 && id!=BLANK_TEXTURE {0.5}else{1.});
             paint.cutoff=0.25;
@@ -396,13 +458,14 @@ pub struct Paint {
     rotation:(f32,f32),
     transform:TextureTransform,
     pbr:bool,
+    material:Option<PbrMaterial>,
 }
 
 impl Paint {
     pub fn legacy(tf:TextureFace)->Self {
         let [r,g,b,a]=tf.color;
         Self {colour:Vec3::new(r,g,b),hidden:a<0.08 || tf.texture==IMG_INVISIBLE,fullbright:tf.bump_shiny_fullbright&32!=0,
-            layer:0, cutoff:0.25,id:tf.texture,pbr:false,rotation:tf.rotation.sin_cos(),transform:TextureTransform {
+            layer:0, cutoff:0.25,id:tf.texture,material:None,pbr:false,rotation:tf.rotation.sin_cos(),transform:TextureTransform {
                 offset:[tf.offset_s,tf.offset_t],scale:[tf.scale_s,tf.scale_t],rotation:tf.rotation,
             }}
     }
@@ -419,7 +482,7 @@ impl Paint {
         let [r,g,b,a]=m.base_color_factor;
         let cutoff=match m.alpha_mode { AlphaMode::Opaque=>0., AlphaMode::Mask=>m.alpha_cutoff, AlphaMode::Blend=>0.18 };
         Self {colour:Vec3::new(r,g,b),hidden:a<cutoff,fullbright:false,layer:0,cutoff:(cutoff/a.max(0.001)).min(1.),
-            id:m.base_color_texture.unwrap_or_default(),pbr:true,rotation:m.transforms[0].rotation.sin_cos(),transform:m.transforms[0]}
+            id:m.base_color_texture.unwrap_or_default(),material:Some(m.clone()),pbr:true,rotation:m.transforms[0].rotation.sin_cos(),transform:m.transforms[0]}
     }
 
     // Mirrors ll_uv and pbr_uv in the desktop object shader.
@@ -585,4 +648,31 @@ fn appearance_texture_uses_named_slot_and_falls_back_without_affecting_materials
     images.failed(Key::Texture(id),true);
     assert_eq!(images.bake_url(Key::Texture(id)),None);
     assert!(!images.retry.contains_key(&Key::Texture(id)));
+}
+
+#[test]
+fn material_layers_are_optional_deduplicated_and_separate(){
+    let mut images=Images::default();
+    let mut used=Used::default();
+    let mut m=PbrMaterial::default();
+    let id=Uuid::from_u128(123);
+    m.normal_texture=Some(id);
+    m.emissive_texture=Some(id);
+    m.metallic_roughness_texture=Some(id);
+    m.emissive_factor=[1.,0.,0.];
+    m.transforms[1].offset=[0.2,0.5];
+    let paint=Paint::pbr(&m);
+    images.settings.lighting=1;
+    assert_eq!(images.lighting(&paint,&mut used)[4],[0.,0.82,0.,0.]);
+    assert!(used.requested.is_empty());
+    images.settings.detail_maps=1;
+    images.details.insert(id,Arc::new(Pixels(vec![])));
+    let data=images.lighting(&paint,&mut used);
+    assert_eq!(data[3][3],4161.);
+    assert_eq!(data[0][0],0.2);
+    assert_eq!(data[4][2],255.);
+    assert_eq!(used.detail.len(),1);
+    for i in 1..80 { images.detail(Some(Uuid::from_u128(i)),&mut used); }
+    assert_eq!(used.requested.len(),DETAILS);
+    assert!(used.layers.is_empty() && used.wanted.is_empty());
 }

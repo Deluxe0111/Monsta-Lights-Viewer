@@ -1,10 +1,28 @@
-# Monsta Lights Android preview 0.23.0
+# Monsta Lights Android preview 0.24.0
 
 The ARM64 build starts in an offline plaza on Android 9+ with Vulkan 1.1.
 The optional Log in button connects to the Second Life main grid. This is an
 early test client. Use an alternate account whose last location is safe to visit.
 The avatar can appear incomplete to others. RLVa is on by default with partial command support.
 There is no HUD renderer, terrain or whole-outfit replacement in this build.
+
+## Experimental lighting (0.24.0)
+
+In a live scene open Settings → Experimental. Both switches start off.
+
+1. Compare the same room with **Soft lighting and highlights** off and on.
+   Orbit a curved metal object. Check that highlights move, cutouts still
+   work and fullbright signs stay readable.
+2. With PBR base colours enabled, turn on **PBR detail maps**. Wait for
+   streaming. Compare a normal-mapped wall, rough fabric and an emissive sign.
+   Up to 32 extra maps at 128×128 share a separate bank. Missing maps
+   use simple shading. Emission brightens the surface only.
+3. Walk the same route with the same frame cap and draw distance on each
+   setting. Compare frame pacing, warmth and battery use after ten minutes.
+   Disable both switches to return to the original renderer.
+
+One fixed directional light and sky/ground ambient approximate lighting.
+No scene lights, shadow maps, reflections, bloom or ray tracing.
 
 ## Background timeout and issue reports (0.23.0)
 

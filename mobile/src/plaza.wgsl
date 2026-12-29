@@ -17,6 +17,30 @@ fn rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
     return v + 2.0 * cross(q.xyz, cross(q.xyz,v) + q.w * v);
 }
 
+struct PoseVertex { p: vec3<f32>, n: vec3<f32> }
+fn deform(position:vec3<f32>,colour:vec3<f32>,joints:vec4<u32>,weights:vec4<f32>,start:f32,count:f32) -> PoseVertex {
+    var p = position;
+    var local_n = colour;
+    if start > 0.0 {
+        var sum = 0.0;
+        var point = vec3<f32>(0.0);
+        var direction = vec3<f32>(0.0);
+        for (var k=0u; k<4u; k++) {
+            if weights[k] > 0.0 && joints[k] < u32(count) {
+                let m = bones[u32(start)+joints[k]];
+                point += (m*vec4<f32>(position,1.0)).xyz*weights[k];
+                direction += (m*vec4<f32>(colour,0.0)).xyz*weights[k];
+                sum += weights[k];
+            }
+        }
+        if sum > 0.0 {
+            p = point/sum;
+            local_n = direction/sum;
+        }
+    }
+    return PoseVertex(p,local_n);
+}
+
 @vertex fn vs(@location(0) position: vec3<f32>, @location(1) colour: vec3<f32>,
               @location(2) uv0: vec2<f32>, @location(9) joints: vec4<u32>, @location(10) weights: vec4<f32>, @location(3) offset: vec4<f32>,
               @location(4) q: vec4<f32>, @location(5) scale: vec4<f32>,
@@ -28,25 +52,9 @@ fn rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
     out.layer = 0;
     out.cutoff = 0.0;
     if offset.w > 0.0 {
-        var p = position;
-        var local_n = colour;
-        if u.w > 0.0 {
-            var sum = 0.0;
-            var point = vec3<f32>(0.0);
-            var direction = vec3<f32>(0.0);
-            for (var k=0u; k<4u; k++) {
-                if weights[k] > 0.0 && joints[k] < u32(v.w) {
-                    let m = bones[u32(u.w)+joints[k]];
-                    point += (m*vec4<f32>(position,1.0)).xyz*weights[k];
-                    direction += (m*vec4<f32>(colour,0.0)).xyz*weights[k];
-                    sum += weights[k];
-                }
-            }
-            if sum > 0.0 {
-                p = point/sum;
-                local_n = direction/sum;
-            }
-        }
+        let posed = deform(position,colour,joints,weights,u.w,v.w);
+        let p = posed.p;
+        let local_n = posed.n;
         var world = offset.xyz + rotate(q,p * scale.xyz);
         var normal = rotate(q,local_n / scale.xyz);
         out.clip = view_projection * vec4<f32>(world,1.0);

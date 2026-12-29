@@ -142,6 +142,7 @@ pub struct Gpu {
     config: w::SurfaceConfiguration,
     depth: Option<w::TextureView>,
     spheres:Option<crate::sphere::Spheres>,
+    lit: Option<Lit>,
     pipeline: w::RenderPipeline,
     camera: w::Buffer,
     bones:w::Buffer,
@@ -236,12 +237,16 @@ impl Gpu {
         });
         let instances=instance_buffer(&device,1);
         Ok(Self { scenery:Scenery::default(),travel:Default::default(),posed:Vec::new(),worn:Vec::new(),instances,cpu_scene:None,scratch:Vec::new(),last_pose:None,was_moving:false,
-            surface, device, queue, config, depth: None, spheres:None, pipeline, camera, bones, motion:Default::default(),
+            surface, device, queue, config, depth: None, spheres:None, lit:None, pipeline, camera, bones, motion:Default::default(),
             group, textures, uploaded:vec![std::sync::Weak::new();LAYERS], vertices, indices: None, indexed: None, count: mesh.len() as u32,
         })
     }
 
     pub fn world(&mut self, scene:Arc<crate::world::Batch>) {
+        if scene.lighting.is_empty(){self.lit=None;}else{
+            let lit=self.lit.get_or_insert_with(||Lit::new(&self.device,self.config.format,&self.textures,&self.camera,&self.bones));
+            lit.update(&self.device,&self.queue,&scene);
+        }
         // Each batch retains its exact images even across eviction and surface recreation.
         for (&slot,p) in &scene.used.layers {
             let last = &mut self.uploaded[slot as usize];
@@ -295,7 +300,7 @@ impl Gpu {
         self.cpu_scene=Some(scene);
     }
 
-    pub fn replace(&mut self, data: &[Vertex]) {self.scenery=Scenery::default();self.replace_from(data,&[]);}
+    pub fn replace(&mut self, data: &[Vertex]) {self.lit=None;self.scenery=Scenery::default();self.replace_from(data,&[]);}
     fn replace_from(&mut self,data:&[Vertex],mut old:&[u8]) {
         self.travel.clear();
         self.cpu_scene=None;
@@ -410,6 +415,12 @@ impl Gpu {
             self.spheres.get_or_insert_with(||crate::sphere::Spheres::new(&self.device,self.config.format))
                 .prepare(&self.device,size,self.config.format)
         };
+        if let Some(lit)=&self.lit {
+            // Perspective projects the eye to (0,0,z,0), including reversed depth.
+            let p=matrix.inverse()*glam::Vec4::Z;
+            let origin=if p.w.abs()>1e-6 {p/p.w}else{glam::Vec4::ZERO};
+            self.queue.write_buffer(&lit.eye,0,bytemuck::cast_slice(&origin.to_array()));
+        }
         self.queue.write_buffer(&self.camera, 0, bytemuck::cast_slice(&matrix.to_cols_array()));
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
@@ -428,8 +439,14 @@ impl Gpu {
                 }),
                 timestamp_writes: None, occlusion_query_set: None,
             });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.group, &[]);
+            if let Some(lit)=&self.lit {
+                pass.set_pipeline(&lit.pipeline);
+                pass.set_bind_group(0,&lit.group,&[]);
+                pass.set_vertex_buffer(2,lit.data.slice(..));
+            }else{
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0,&self.group,&[]);
+            }
             pass.set_vertex_buffer(0, self.vertices.slice(..));
             pass.set_vertex_buffer(1,self.instances.slice(..));
             if let Some(draws) = &self.indexed {
@@ -473,13 +490,14 @@ fn instance_buffer(device:&w::Device,n:usize)->w::Buffer {
     })
 }
 
-fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,w::Buffer,[w::Texture;2],w::BindGroup,w::Buffer) {
-        let shader = device.create_shader_module(w::include_wgsl!("plaza.wgsl"));
-        let pipeline = device.create_render_pipeline(&w::RenderPipelineDescriptor {
-            label: Some("Mobile base colour"), layout: None,
-            vertex: w::VertexState {
-                module: &shader, entry_point: Some("vs"), compilation_options: Default::default(),
-                buffers: &[w::VertexBufferLayout {
+fn pipeline_for(device:&w::Device,format:w::TextureFormat,lit:bool)->w::RenderPipeline {
+        let shader = if lit {
+            device.create_shader_module(w::ShaderModuleDescriptor {
+                label:Some("Experimental lighting"),
+                source:w::ShaderSource::Wgsl(concat!(include_str!("plaza.wgsl"),"\n",include_str!("lit.wgsl")).into()),
+            })
+        }else{device.create_shader_module(w::include_wgsl!("plaza.wgsl"))};
+        let layouts=[w::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Vertex>() as u64,
                     step_mode: w::VertexStepMode::Vertex,
                     attributes: &w::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 9 => Uint8x4, 10 => Unorm8x4],
@@ -487,10 +505,19 @@ fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,
                     array_stride:std::mem::size_of::<crate::world::Instance>() as u64,
                     step_mode:w::VertexStepMode::Instance,
                     attributes:&w::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4,8=>Float32x4],
-                }],
+                },w::VertexBufferLayout {
+                    array_stride:std::mem::size_of::<crate::surface::Lighting>() as u64,
+                    step_mode:w::VertexStepMode::Instance,
+                    attributes:&w::vertex_attr_array![11=>Float32x4,12=>Float32x4,13=>Float32x4,14=>Float32x4,15=>Float32x4],
+                }];
+        device.create_render_pipeline(&w::RenderPipelineDescriptor {
+            label: Some("Mobile base colour"), layout: None,
+            vertex: w::VertexState {
+                module: &shader, entry_point: Some(if lit {"vs_lit"}else{"vs"}), compilation_options: Default::default(),
+                buffers: &layouts[..if lit {3}else{2}],
             },
             fragment: Some(w::FragmentState {
-                module: &shader, entry_point: Some("fs"), compilation_options: Default::default(),
+                module: &shader, entry_point: Some(if lit {"fs_lit"}else{"fs"}), compilation_options: Default::default(),
                 targets: &[Some(format.into())],
             }),
             primitive: Default::default(),
@@ -500,7 +527,92 @@ fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,
                 stencil: Default::default(), bias: Default::default(),
             }),
             multisample: Default::default(), multiview: None, cache: None,
+        })
+}
+
+fn make_group(device:&w::Device,pipeline:&w::RenderPipeline,textures:&[w::Texture;2],
+              camera:&w::Buffer,bones:&w::Buffer,extra:Option<(&w::Texture,&w::Buffer)>)->w::BindGroup {
+        let view = textures[0].create_view(&w::TextureViewDescriptor {
+            dimension:Some(w::TextureViewDimension::D2Array),..Default::default()
         });
+        let overflow = textures[1].create_view(&w::TextureViewDescriptor {
+            dimension:Some(w::TextureViewDimension::D2Array),..Default::default()
+        });
+        let sampler = device.create_sampler(&w::SamplerDescriptor {
+            address_mode_u:w::AddressMode::Repeat, address_mode_v:w::AddressMode::Repeat,
+            mag_filter:w::FilterMode::Linear,min_filter:w::FilterMode::Linear,mipmap_filter:w::FilterMode::Linear,
+            ..Default::default()
+        });
+        let detail_view=extra.map(|(tex,_)|tex.create_view(&w::TextureViewDescriptor {
+            dimension:Some(w::TextureViewDimension::D2Array),..Default::default()
+        }));
+        let mut entries=vec![w::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() },
+                w::BindGroupEntry { binding:1,resource:w::BindingResource::TextureView(&view) },
+                w::BindGroupEntry { binding:2,resource:w::BindingResource::Sampler(&sampler) },
+                w::BindGroupEntry { binding:3,resource:bones.as_entire_binding() },
+                w::BindGroupEntry { binding:4,resource:w::BindingResource::TextureView(&overflow) }];
+        if let (Some(v),Some((_,eye)))=(&detail_view,extra) {
+            entries.push(w::BindGroupEntry{binding:5,resource:w::BindingResource::TextureView(v)});
+            entries.push(w::BindGroupEntry{binding:6,resource:eye.as_entire_binding()});
+        }
+        device.create_bind_group(&w::BindGroupDescriptor {
+            label:None,layout:&pipeline.get_bind_group_layout(0),entries:&entries,
+        })
+}
+
+struct Lit {
+    pipeline:w::RenderPipeline,group:w::BindGroup,maps:w::Texture,eye:w::Buffer,data:w::Buffer,
+    uploaded:Vec<std::sync::Weak<Pixels>>,
+}
+
+impl Lit {
+    fn buffer(device:&w::Device,size:u64)->w::Buffer {
+        device.create_buffer(&w::BufferDescriptor{
+            label:Some("Material instances"),size,mapped_at_creation:false,
+            usage:w::BufferUsages::VERTEX|w::BufferUsages::COPY_DST,
+        })
+    }
+
+    fn new(device:&w::Device,format:w::TextureFormat,textures:&[w::Texture;2],camera:&w::Buffer,bones:&w::Buffer)->Self {
+        use crate::surface::DETAILS;
+        let pipeline=pipeline_for(device,format,true);
+        let maps=device.create_texture(&w::TextureDescriptor {
+            label:Some("Linear material maps"),
+            size:w::Extent3d{width:SIDE/2,height:SIDE/2,depth_or_array_layers:DETAILS as u32},
+            mip_level_count:LEVELS-1,sample_count:1,dimension:w::TextureDimension::D2,
+            format:w::TextureFormat::Rgba8Unorm,
+            usage:w::TextureUsages::COPY_DST|w::TextureUsages::TEXTURE_BINDING,view_formats:&[],
+        });
+        let eye=device.create_buffer(&w::BufferDescriptor{
+            label:Some("Camera origin"),size:16,mapped_at_creation:false,
+            usage:w::BufferUsages::UNIFORM|w::BufferUsages::COPY_DST,
+        });
+        let group=make_group(device,&pipeline,textures,camera,bones,Some((&maps,&eye)));
+        Self{pipeline,group,maps,eye,data:Self::buffer(device,160),uploaded:vec![std::sync::Weak::new();DETAILS]}
+    }
+
+    fn update(&mut self,device:&w::Device,queue:&w::Queue,scene:&crate::world::Batch){
+        let bytes=bytemuck::cast_slice(&scene.lighting);
+        if self.data.size()<bytes.len() as u64 {self.data=Self::buffer(device,bytes.len().next_power_of_two() as u64);}
+        queue.write_buffer(&self.data,0,bytes);
+        for (slot,p) in scene.used.detail.iter().enumerate(){
+            let last=&mut self.uploaded[slot];
+            if last.ptr_eq(&Arc::downgrade(p)){continue}
+            for (level,data) in p.0.iter().enumerate().skip(1){
+                let edge=SIDE>>level;
+                queue.write_texture(w::TexelCopyTextureInfo{
+                    texture:&self.maps,mip_level:(level-1) as u32,origin:w::Origin3d{x:0,y:0,z:slot as u32},
+                    aspect:w::TextureAspect::All,
+                },data,w::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(edge*4),rows_per_image:Some(edge)},
+                w::Extent3d{width:edge,height:edge,depth_or_array_layers:1});
+            }
+            *last=Arc::downgrade(p);
+        }
+    }
+}
+
+fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,w::Buffer,[w::Texture;2],w::BindGroup,w::Buffer) {
+        let pipeline=pipeline_for(device,format,false);
         let camera = device.create_buffer(&w::BufferDescriptor {
             label: Some("Camera"), size: 64, mapped_at_creation: false,
             usage: w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
@@ -513,29 +625,11 @@ fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,
             usage:w::TextureUsages::COPY_DST | w::TextureUsages::TEXTURE_BINDING, view_formats:&[],
         });
         let textures=[make_bank(0),make_bank(1)];
-        let view = textures[0].create_view(&w::TextureViewDescriptor {
-            dimension:Some(w::TextureViewDimension::D2Array),..Default::default()
-        });
-        let overflow = textures[1].create_view(&w::TextureViewDescriptor {
-            dimension:Some(w::TextureViewDimension::D2Array),..Default::default()
-        });
-        let sampler = device.create_sampler(&w::SamplerDescriptor {
-            address_mode_u:w::AddressMode::Repeat, address_mode_v:w::AddressMode::Repeat,
-            mag_filter:w::FilterMode::Linear,min_filter:w::FilterMode::Linear,mipmap_filter:w::FilterMode::Linear,
-            ..Default::default()
-        });
         let bones=device.create_buffer(&w::BufferDescriptor {
             label:Some("Avatar joint palettes"),size:(crate::motion::MAX_MATRICES*64) as u64,
             usage:w::BufferUsages::STORAGE|w::BufferUsages::COPY_DST,mapped_at_creation:false,
         });
-        let group = device.create_bind_group(&w::BindGroupDescriptor {
-            label: None, layout: &pipeline.get_bind_group_layout(0),
-            entries: &[w::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() },
-                w::BindGroupEntry { binding:1,resource:w::BindingResource::TextureView(&view) },
-                w::BindGroupEntry { binding:2,resource:w::BindingResource::Sampler(&sampler) },
-                w::BindGroupEntry { binding:3,resource:bones.as_entire_binding() },
-                w::BindGroupEntry { binding:4,resource:w::BindingResource::TextureView(&overflow) }],
-        });
+        let group=make_group(device,&pipeline,&textures,&camera,&bones,None);
         (pipeline,camera,textures,group,bones)
 }
 
@@ -544,6 +638,12 @@ fn colour_pass(device:&w::Device,format:w::TextureFormat) -> (w::RenderPipeline,
 #[cfg(target_os="linux")]
 #[test]
 fn textured_triangle_readback() {
+    readback(false);
+    readback(true);
+}
+
+#[cfg(all(test,target_os="linux"))]
+fn readback(lighting:bool) {
     let instance=w::Instance::new(&w::InstanceDescriptor {backends:w::Backends::VULKAN,..Default::default()});
     let adapter=pollster::block_on(instance.request_adapter(&w::RequestAdapterOptions::default()))
         .expect("Vulkan adapter (install mesa-vulkan-drivers for headless tests)");
@@ -592,7 +692,23 @@ fn textured_triangle_readback() {
     let instances=instance_buffer(&device,2);
     let live:crate::world::Instance=[[0.,0.,0.,2.],[0.,0.,0.,1.],[1.,1.,1.,259.],[1.,1.,1.,0.25],
         [1.,0.,0.,1.],[0.,1.,0.,18.]];
-    queue.write_buffer(&instances,0,bytemuck::cast_slice(&[crate::world::Instance::default(),live]));
+    let mut left=crate::world::Instance::default();
+    let lit=lighting.then(||{
+        let lit=Lit::new(&device,format,&textures,&camera,&bones);
+        left=[[0.,0.,0.,1.],[0.,0.,0.,1.],[1.,1.,1.,0.],[0.,0.,0.,0.25],[0.;4],[0.;4]];
+        let mut data=[crate::surface::Lighting::default();2];
+        // First layer of the linear bank drives green emission on the left.
+        data[0][3][3]=4096.;
+        data[0][4]=[0.,1.,65280.,0.];
+        queue.write_buffer(&lit.data,0,bytemuck::cast_slice(&data));
+        queue.write_texture(w::TexelCopyTextureInfo{
+            texture:&lit.maps,mip_level:0,origin:w::Origin3d::ZERO,aspect:w::TextureAspect::All,
+        },&vec![255;(SIDE*SIDE) as usize],
+        w::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(SIDE*2),rows_per_image:Some(SIDE/2)},
+        w::Extent3d{width:SIDE/2,height:SIDE/2,depth_or_array_layers:1});
+        lit
+    });
+    queue.write_buffer(&instances,0,bytemuck::cast_slice(&[left,live]));
     let size=w::Extent3d{width:4,height:4,depth_or_array_layers:1};
     let image=|format,usage| device.create_texture(&w::TextureDescriptor {
         label:None,size,mip_level_count:1,sample_count:1,dimension:w::TextureDimension::D2,
@@ -616,8 +732,14 @@ fn textured_triangle_readback() {
                 view:&depth,stencil_ops:None,depth_ops:Some(w::Operations{load:w::LoadOp::Clear(0.),store:w::StoreOp::Store}),
             }),
         });
-        pass.set_pipeline(&pipeline);
-        pass.set_bind_group(0,&group,&[]);
+        if let Some(lit)=&lit {
+            pass.set_pipeline(&lit.pipeline);
+            pass.set_bind_group(0,&lit.group,&[]);
+            pass.set_vertex_buffer(2,lit.data.slice(..));
+        }else{
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0,&group,&[]);
+        }
         pass.set_vertex_buffer(0,buffer.slice(..));
         pass.set_vertex_buffer(1,instances.slice(..));
         pass.set_scissor_rect(0,0,2,4);
@@ -641,7 +763,7 @@ fn textured_triangle_readback() {
     let pixels=output.slice(..).get_mapped_range();
     // The translated triangle starts at clip x=0.5, between columns two and three.
     assert_eq!(&pixels[8..12],&[0,0,0,255]);
-    assert_eq!(&pixels[..4],&[255;4]);
+    assert_eq!(&pixels[..4],if lighting {&[0,255,0,255]}else{&[255;4]});
     assert_eq!(&pixels[768..772],&[255,0,0,255]);
     for (actual,want) in pixels[12..16].iter().zip(expected) { assert!(actual.abs_diff(want)<=2,"pixel {:?}",&pixels[12..16]); }
 }

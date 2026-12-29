@@ -1,5 +1,11 @@
 # Aurora Viewer architecture
 
+Android 0.24.0 adds an opt-in forward lighting pipeline. A parallel instance
+buffer follows draw sorting and shares the base pass's joint palette. A
+separate linear texture array holds normal, metallic/roughness and emissive
+maps (32 × 128² RGBA8 with mips, about 2.67 MiB). At most two detail jobs
+use spare fetch slots. Base colour and avatar bakes keep their own layers.
+
 Android 0.23.0 gives the live foreground service ownership during hidden intervals. Elapsed realtime bounds each interval to eight hours. The activity and renderer may be destroyed without requesting logout during that interval. Local bounded event diagnostics use fixed markers and numeric JNI state. Report issue opens a public GitHub draft with optional reviewed context and no embedded credentials.
 
 Android 0.22.1 tracks frame presentation across activity and surface transitions. Each return requests a fresh frame. Vulkan configuration waits for nonzero dimensions. A missing depth target is no longer counted as a frame. A recovery request can replace the renderer and replay the latest scene without restarting the network worker.
